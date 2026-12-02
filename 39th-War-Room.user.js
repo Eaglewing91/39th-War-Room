@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         39th War Room
 // @namespace    eaglewing.torn.39th.warroom
-// @version      1.12.4
+// @version      1.13.0
 // @description  39th factions only. Opened from a button on your faction page. Ranked war overview: enemy members by status with hospital timers, who is out next, both chains to the second, dibs, and an optional chain-timeout alert. Names are plain links to attack pages that you click yourself.
 // @author       Eaglewing [571041]
 // @match        https://www.torn.com/*
@@ -32,6 +32,8 @@
  * Compliance notes
  * - A "39th War Room" button is added to your own faction page, under Torn's war list. The page you are viewing is
  *   read only to find that spot; nothing of Torn's is clicked or changed, and no request is made for it.
+ * - War mode and special rules: read from the Torn API (the war's own template, plus Torn's list of what each mode
+ *   and rule means, fetched once a day).
  * - 39th factions only: your faction ID is read from the Torn API with your key and checked on this device against the
  *   39th list. For any other faction War Room stops: no further API calls, no faction site requests, no dibs.
  * - Torn: reads only the Torn API (api.torn.com), key in the Authorization header. No clicks, submits or requests to
@@ -159,6 +161,7 @@ GM_addStyle(`.wr39w,#wr39-open{--wr39-bg:#111113;--wr39-s1:#18181b;--wr39-s2:#20
     .wr39w input,.wr39w select{background:var(--wr39-s1) !important;color:var(--wr39-text) !important;border:1px solid var(--wr39-line);border-radius:var(--wr39-r2);padding:5px 7px;font-size:13px}
     .wr39w input[type=checkbox],.wr39w input[type=radio],.wr39w input[type=range]{accent-color:var(--wr39-accent-fill)}
     .wr39w .pill{display:inline-block;white-space:nowrap;max-width:150px;overflow:hidden;text-overflow:ellipsis;vertical-align:middle;font-size:12px;font-weight:700;padding:1px 8px;border-radius:999px;background:var(--wr39-s3);color:var(--wr39-muted) !important}
+    .wr39w .pill.mode{background:var(--wr39-accent-fill);color:var(--wr39-accent-ink) !important;max-width:220px}
     .wr39w .pill.ok{background:var(--wr39-good-soft);color:var(--wr39-good) !important}.wr39w .pill.hosp{background:var(--wr39-bad-soft);color:var(--wr39-bad) !important}
     .wr39w .pill.trav{background:rgba(147,197,253,.14);color:var(--wr39-info) !important}.wr39w .pill.jail{background:var(--wr39-warn-soft);color:var(--wr39-warn) !important}
     .wr39w .bar{height:8px;background:var(--wr39-s3);border-radius:999px;overflow:hidden;margin:4px 0}.wr39w .bar i{display:block;height:100%;background:var(--wr39-accent-fill)}
@@ -451,6 +454,21 @@ const sitePage = () => 'https://' + SITE + '/war/' + siteId();
 const feedOn = () => S.site && siteId() > 0;
 
 let busy = false, lastSig = '';
+/* ---------- ranked war mode and special rules ----------
+ * The war itself names its mode and rules (Torn API: faction -> wars, "template"). What each one means comes from
+ * torn -> rankedwartemplates, read once a day and kept on this device (it is public game information). */
+let tpl = null;   // { at, map: { name: description } }
+try { const t = JSON.parse(GM_getValue('tpl', '') || 'null'); if (t && t.map && Date.now() - t.at < 7 * 86400000) tpl = t; } catch (e) {}
+const tplOf = (war) => { const t = (war && war.template) || {}; return { mode: typeof t.mode === 'string' ? t.mode.slice(0, 60) : '', rules: (Array.isArray(t.rules) ? t.rules : []).filter((x) => typeof x === 'string' && x).slice(0, 8).map((x) => x.slice(0, 60)) }; };
+function tplLoad() {
+  if (tpl && Date.now() - tpl.at < 86400000) return;
+  slow('tpl', 3600, () => tucc.api('/v2/torn/rankedwartemplates', {}, { ttl: 3600 })).then((j) => {
+    const t = (j && j.rankedwartemplates) || {}, map = {};
+    [].concat(Array.isArray(t.modes) ? t.modes : [], Array.isArray(t.rules) ? t.rules : []).forEach((x) => { if (x && typeof x.name === 'string') map[x.name] = typeof x.description === 'string' ? x.description.slice(0, 200) : ''; });
+    tpl = { at: Date.now(), map }; try { GM_setValue('tpl', JSON.stringify(tpl)); } catch (e) {}
+    lastSig = ''; render();
+  }).catch(() => {});
+}
 /* ---------- hospital exits: your dibbed target coming out, and several coming out early at once (a push) ---------- */
 const seen = new Map();   // player id -> { hosp, until } as of the last reading
 let outs = [];            // early exits: { t, id, name }
@@ -545,7 +563,7 @@ async function load() {
   }
   busy = false;
   // Redraw only when something changed, so the list doesn't flicker or lose your place every second.
-  const d = data, sig = JSON.stringify([S.site, siteId(), feedOn(), feed.live, feed.error, feed.urlErr, feed.found, feed.dibs, feed.rules, feed.assigned, feed.rk && feed.rk.map((f) => f.score), S.alerts, (pushNow() || []).map((o) => o.id), side.me && side.me.total, side.groups, d.error, d.war && d.war.factions, d.enemy, chainKey(d.ourChain), chainKey(d.theirChain), d.members.map((m) => [m.id, m.name, m.level, m.status, m.last_action && m.last_action.status, m.spy && m.spy.total, m.rev])]) + (fullAt && Date.now() - fullAt < 20000 ? 's' : '');
+  const d = data, sig = JSON.stringify([S.site, siteId(), feedOn(), feed.live, feed.error, feed.urlErr, feed.found, feed.dibs, feed.rules, feed.assigned, feed.rk && feed.rk.map((f) => f.score), S.alerts, (pushNow() || []).map((o) => o.id), side.me && side.me.total, side.groups, d.error, d.war && d.war.factions, d.war && d.war.template, d.war && d.war.target, !!tpl, d.enemy, chainKey(d.ourChain), chainKey(d.theirChain), d.members.map((m) => [m.id, m.name, m.level, m.status, m.last_action && m.last_action.status, m.spy && m.spy.total, m.rev])]) + (fullAt && Date.now() - fullAt < 20000 ? 's' : '');
   saveSnap();
   if (sig === lastSig && w.body.querySelector('table')) return;
   lastSig = sig;
@@ -620,9 +638,16 @@ function render() {
   if (war) {
     const sc = (f) => { const x = siteLive() && feed.rk && feed.rk.find((y) => y.id === Number(f.id)); return Object.assign({}, f, x ? { score: x.score } : {}); };
     const us = sc(war.factions.find((f) => Number(f.id) === (own && own.id)) || {}), them = sc(war.factions.find((f) => Number(f.id) !== (own && own.id)) || {});
+    // Mode and special rules, as pills; hovering shows what each one means.
+    const tp = tplOf(war), tugOfWar = /^tug of war$/i.test(tp.mode), lead = (Number(us.score) || 0) - (Number(them.score) || 0);
+    if (tp.mode || tp.rules.length) tplLoad();
+    const about = (n) => { const d = tpl && tpl.map[n]; return d ? ` title="${esc(d)}" style="cursor:help"` : ''; };
+    const tplRow = tp.mode || tp.rules.length ? `<div class="row" style="margin:-2px 0 8px;gap:6px">${tp.mode ? `<span class="pill mode"${about(tp.mode)}>${esc(tp.mode)}</span>` : ''}${tp.rules.map((x) => `<span class="pill"${about(x)}>${esc(x)}</span>`).join('')}</div>` : '';
+    // Tug of War is won on the lead, not the total, so the lead is what is shown against the target.
+    const aim = !war.target ? '' : tugOfWar ? ` · ${lead === 0 ? 'level' : (lead > 0 ? 'we lead' : 'they lead') + ' by ' + fmt.num(Math.abs(lead))} / ${fmt.num(war.target)}` : ` · target ${fmt.num(war.target)}`;
     const st = Number(war.start) || 0;
     const when = st > nowS() ? `starts in <span data-left="${st}">${fmt.dur(st - nowS())}</span>` : `running ${fmt.dur(nowS() - st)}`;
-    html += `<div class="row" style="margin-bottom:8px"><div class="kpi"><b>${fmt.num(us.score)} <span class="muted">vs</span> ${fmt.num(them.score)}</b><span>${esc(us.name || 'Us')} vs ${esc(them.name || 'Them')}${war.target ? ` · target ${fmt.num(war.target)}` : ''}</span></div><div class="kpi"><b style="font-size:13px">${when}</b><span>Ranked war</span></div></div>`;
+    html += `<div class="row" style="margin-bottom:8px"><div class="kpi"><b>${fmt.num(us.score)} <span class="muted">vs</span> ${fmt.num(them.score)}</b><span>${esc(us.name || 'Us')} vs ${esc(them.name || 'Them')}${aim}</span></div><div class="kpi"><b style="font-size:13px">${when}</b><span>Ranked war</span></div></div>${tplRow}`;
   } else if (own || S.enemyManual) {
     const m = S.enemyManual;
     html += `<div class="card"><div class="note" style="margin-top:0">${m ? `Watching faction <b>[${esc(m)}]</b> by ID. Change it or stop watching:` : 'No ranked war found for your faction. Watch another faction by ID:'}</div>
