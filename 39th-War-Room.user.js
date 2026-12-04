@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         39th War Room
 // @namespace    eaglewing.torn.39th.warroom
-// @version      1.14.0
+// @version      1.14.1
 // @description  39th factions only. Opened from a button on your faction page. Ranked war overview: enemy members by status with hospital timers, who is out next, both chains to the second, dibs, and an optional chain-timeout alert. Names are plain links to attack pages that you click yourself.
 // @author       Eaglewing [571041]
 // @match        https://www.torn.com/*
@@ -331,7 +331,7 @@ function feedOk(u) {
 }
 const warIdOf = (u) => { try { const m = new URL(u).pathname.match(/(\d+)\/?$/); return m ? Number(m[1]) : 0; } catch (e) { return 0; } };
 // The war on the site: the number you gave, else the one found for the faction you are fighting.
-const found = { id: 0, enemy: -1, at: 0 };
+const found = { id: 0, enemy: -1, at: 0, next: 0, tries: 0, busy: false };
 const siteId = () => (feedOk(S.feedUrl) && warIdOf(S.feedUrl)) || found.id || 0;
 // A spy as the site holds it. "bs" is the battle score used for fair fight.
 const spyOf = (d) => { if (!d || !(Number(d.total) > 0)) return null; const q = ['strength', 'defense', 'speed', 'dexterity'].map((k) => Number(d[k]) || 0); return { str: q[0], def: q[1], spd: q[2], dex: q[3], total: Number(d.total), at: Date.parse(d.spy_date || '') || 0, bs: q.every((v) => v > 0) ? q.reduce((a, v) => a + Math.sqrt(v), 0) : 0 }; };
@@ -403,7 +403,7 @@ async function findWar(me, enemy) {
   if (!enemy || !enemy.id) { found.id = 0; return; }
   const r = await siteApi('GET', '/wars/byfaction?' + qs({ key: KEY(), id: enemy.id }));
   const war = r.status === 200 && r.json && !r.json.error ? r.json.data : null;
-  if (!war || !(Number(war.id) > 0)) { found.id = 0; throw new Error(r.status === 0 ? 'Could not reach 39th.' : 'No war on 39th for this enemy.'); }
+  if (!war || !(Number(war.id) > 0)) { found.id = 0; const why = r.json && (r.json.message || r.json.outcome || (r.json.error && (r.json.error.error || r.json.error))); throw new Error(r.status === 0 ? 'Could not reach 39th.' : 'No war on 39th for this enemy' + (why || r.status !== 200 ? ' (' + [r.status !== 200 ? r.status : '', typeof why === 'string' ? why.slice(0, 80) : ''].filter(Boolean).join(': ') + ')' : '') + '.'); }
   found.id = Number(war.id);
   feed.assigned = (Array.isArray(war.assigned_targets) ? war.assigned_targets : []).slice(0, 500).map((x) => ({ t: Number(x && x.target_id) || 0, p: Number(x && x.player_id) || 0 })).filter((x) => x.t && x.p);
   side.groups = (Array.isArray(war.groups) ? war.groups : []).filter((g) => g && Array.isArray(g.war_faction_group_players) && g.war_faction_group_players.some((q) => Number(q && q.player_id) === myId)).map((g) => Number(g.id));
@@ -426,10 +426,11 @@ async function dibsTick() {
   const r = await siteApi('GET', '/wars/dibsstatus?' + qs({ key: KEY(), war_id: dib.warId, version: dib.version }));
   dib.polling = false;
   if (r.status === 304 || (r.status === 200 && r.json && r.json.data)) {
-    if (r.status === 200) { applyDibs(r.json.data); feed.dibErr = ''; lastSig = ''; render(); }
+    if (r.status === 200) { applyDibs(r.json.data); feed.dibErr = ''; feed.dibWhy = ''; lastSig = ''; render(); }
     dib.fails = 0; dib.nextAt = Date.now() + 1800; return;
   }
-  if (warGone(r)) { Object.assign(found, { id: 0, at: 0 }); feed.dibs = null; }
+  feed.dibWhy = r.status === 0 ? 'Could not reach 39th.' : '39th dibs: ' + r.status + (r.json && (r.json.message || r.json.outcome) ? ' ' + String(r.json.message || r.json.outcome).slice(0, 80) : '');
+  if (warGone(r)) { Object.assign(found, { id: 0, at: 0, next: 0 }); feed.dibs = null; }
   dib.fails++; dib.nextAt = Date.now() + Math.min(30000, 2000 * Math.pow(2, dib.fails));
 }
 // One request per action: dibs, undibs, override (Swap). R sends undibs then dibs.
@@ -565,7 +566,14 @@ async function load() {
     // Members: from your faction site when an address is set and answering; otherwise from the Torn API.
     let fromFeed = null;
     whoAmI();
-    if (S.site && keyOk() && (Date.now() - found.at > 60000 || found.enemy !== (enemy ? enemy.id : 0))) { try { await findWar(me, enemy); feed.retryAt = 0; } catch (e) { feed.error = e.message; } }
+    // Finding the war on 39th runs alongside the rest, so the list is not held up. Rechecked every minute once found;
+    // if it fails it is tried again after 3, 6, 12, 24 then 48 seconds.
+    if (S.site && keyOk() && !found.busy && (Date.now() >= found.next || found.enemy !== (enemy ? enemy.id : 0))) {
+      found.busy = true;
+      findWar(me, enemy).then(() => { found.tries = 0; found.next = Date.now() + 60000; feed.retryAt = 0; if (feed.error && /39th/.test(feed.error)) feed.error = ''; },
+        (e) => { feed.error = e.message; found.tries = (found.tries || 0) + 1; found.next = Date.now() + Math.min(48000, 3000 * Math.pow(2, found.tries - 1)); })
+        .then(() => { found.busy = false; dib.nextAt = 0; lastSig = ''; render(); });
+    }
     if (S.site) loadEst().catch(() => {});
     if (feedOn() && Date.now() >= feed.retryAt && Date.now() - feed.askedAt < feedMin() && data.members.length && feed.live) fromFeed = data.members;
     else if (feedOn() && Date.now() >= feed.retryAt) {
@@ -600,7 +608,7 @@ async function load() {
   }
   busy = false;
   // Redraw only when something changed, so the list doesn't flicker or lose your place every second.
-  const d = data, sig = JSON.stringify([S.site, siteId(), feedOn(), feed.live, feed.error, feed.urlErr, feed.found, feed.dibs, feed.rules, feed.assigned, est.warId, Object.keys(est.by).length, feed.rk && feed.rk.map((f) => f.score), S.alerts, (pushNow() || []).map((o) => o.id), side.me && side.me.total, side.groups, d.error, d.war && d.war.factions, d.war && d.war.template, d.war && d.war.target, !!tpl, d.enemy, chainKey(d.ourChain), chainKey(d.theirChain), d.members.map((m) => [m.id, m.name, m.level, m.status, m.last_action && m.last_action.status, m.spy && m.spy.total, m.rev])]) + (fullAt && Date.now() - fullAt < 20000 ? 's' : '');
+  const d = data, sig = JSON.stringify([S.site, siteId(), feedOn(), feed.live, feed.error, feed.urlErr, feed.found, feed.dibs, feed.dibWhy, found.busy, feed.rules, feed.assigned, est.warId, Object.keys(est.by).length, feed.rk && feed.rk.map((f) => f.score), S.alerts, (pushNow() || []).map((o) => o.id), side.me && side.me.total, side.groups, d.error, d.war && d.war.factions, d.war && d.war.template, d.war && d.war.target, !!tpl, d.enemy, chainKey(d.ourChain), chainKey(d.theirChain), d.members.map((m) => [m.id, m.name, m.level, m.status, m.last_action && m.last_action.status, m.spy && m.spy.total, m.rev])]) + (fullAt && Date.now() - fullAt < 20000 ? 's' : '');
   saveSnap();
   if (sig === lastSig && w.body.querySelector('table')) return;
   lastSig = sig;
@@ -750,6 +758,7 @@ function render() {
       if (S.sort) shown = shown.slice().sort((a, b) => { const x = st[a.id], y = st[b.id]; if (!x || !y) return (x ? 0 : 1) - (y ? 0 : 1); return S.sort === 'up' ? x.total - y.total : y.total - x.total; });
     }
     if (col) { const keepM = (m) => passes(m, st[m.id]); shown = shown.filter(keepM); }
+    if (!dibs && S.site) html += `<div class="note warn" style="margin:0 0 6px">Dibs off: ${esc(!keyOk() ? 'agree to the terms (Key).' : !siteId() ? (found.busy || !found.at ? 'finding the war on 39th…' : feed.error || 'no war on 39th for this enemy.') : feed.dibWhy || 'waiting for 39th…')}</div>`;
     if (dibs && feed.dibErr) html += `<div class="note bad" style="margin:0 0 6px">${esc(feed.dibErr)}</div>`;
     if (dibs) html += `<label class="row note" style="margin:0 0 6px"><input type="checkbox" data-free${S.free ? ' checked' : ''}> Hide dibbed (${Object.keys(dibs).length})${rules.mine ? ` · yours ${mineN}/${rules.mine}` : ''}</label>`;
     if (S.moreOpen) html += `<div class="row note" style="margin:0 0 6px;gap:6px"><span>Stats</span><input type="text" data-more="min" value="${esc(F.min || '')}" placeholder="from" style="width:62px"><input type="text" data-more="max" value="${esc(F.max || '')}" placeholder="to" style="width:62px">
@@ -790,7 +799,7 @@ function onClick(e) {
     sendDib(a.dataset.id, acts).catch((err) => { feed.dibErr = err.message; }).then(() => { dibBusy = false; lastSig = ''; render(); });
     return;
   }
-  const siteReset = (open) => { Object.assign(feed, { fails: 0, retryAt: 0, live: false, error: '', urlErr: '', found: 0, dibs: null, rules: null, assigned: [], open }); Object.assign(found, { id: 0, enemy: -1, at: 0 }); lastSig = ''; };
+  const siteReset = (open) => { Object.assign(feed, { fails: 0, retryAt: 0, live: false, error: '', urlErr: '', found: 0, dibs: null, rules: null, assigned: [], open }); Object.assign(found, { id: 0, enemy: -1, at: 0, next: 0, tries: 0, busy: false }); lastSig = ''; };
   if (a.dataset.act === 'feedsave') {
     let u = ((w.body.querySelector('[data-feedurl]') || {}).value || '').trim();
     if (/^\d+$/.test(u)) u = 'https://' + SITE + '/war/' + u;
@@ -843,7 +852,7 @@ function restart() {
 }
 w.onopen = () => { lastSig = ''; render(); if (!poll) restart(); else poll.now(); };
 // A new or removed key is checked from scratch.
-w.onkey = () => { try { GM_setValue('snap', ''); } catch (e) {} Object.assign(side, { me: null, meAt: 0, groups: [], groupsAt: 0 }); Object.assign(found, { id: 0, enemy: -1, at: 0 }); Object.assign(dib, { warId: 0, version: '', fails: 0, nextAt: 0 }); Object.assign(est, { warId: 0, retryAt: 0, by: {} }); feed.dibs = null; own = null; locked = false; lockedAs = ''; myId = 0; Object.keys(kept).forEach((k) => delete kept[k]); data = blank(); lastSig = ''; startWatch(); };
+w.onkey = () => { try { GM_setValue('snap', ''); } catch (e) {} Object.assign(side, { me: null, meAt: 0, groups: [], groupsAt: 0 }); Object.assign(found, { id: 0, enemy: -1, at: 0, next: 0, tries: 0, busy: false }); Object.assign(dib, { warId: 0, version: '', fails: 0, nextAt: 0 }); Object.assign(est, { warId: 0, retryAt: 0, by: {} }); feed.dibs = null; own = null; locked = false; lockedAs = ''; myId = 0; Object.keys(kept).forEach((k) => delete kept[k]); data = blank(); lastSig = ''; startWatch(); };
 w.onclose = () => { if (dibPoll) { dibPoll.stop(); dibPoll = null; } if (poll) { poll.stop(); poll = null; } if (chainPoll) { chainPoll.stop(); chainPoll = null; } };
 
 // chain watch (your switch): own chain only
@@ -901,7 +910,7 @@ function loadSnap() {
   let p = null; try { p = JSON.parse(GM_getValue('snap', '') || 'null'); } catch (e) {}
   if (!p || !p.data || !p.own || Date.now() - p.at > 60000 || !FACTIONS_39TH.includes(Number(p.own.id))) return 0;
   data = Object.assign(blank(), p.data); own = p.own; myId = Number(p.myId) || 0; skew = Number(p.skew) || 0;
-  Object.assign(found, p.found || {}); Object.assign(side, p.side || {}); Object.assign(feed, p.feed || {});
+  Object.assign(found, p.found || {}, { busy: false, next: 0 }); Object.assign(side, p.side || {}); Object.assign(feed, p.feed || {});
   (p.seen || []).forEach(([k, v]) => seen.set(k, v)); outs = Array.isArray(p.outs) ? p.outs : []; watchOuts.enemy = p.watching;
   return Number(p.scroll) || 0;
 }
