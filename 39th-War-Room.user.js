@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         39th War Room
 // @namespace    eaglewing.torn.39th.warroom
-// @version      1.13.0
+// @version      1.14.0
 // @description  39th factions only. Opened from a button on your faction page. Ranked war overview: enemy members by status with hospital timers, who is out next, both chains to the second, dibs, and an optional chain-timeout alert. Names are plain links to attack pages that you click yourself.
 // @author       Eaglewing [571041]
 // @match        https://www.torn.com/*
@@ -14,6 +14,7 @@
 // @grant        GM_addStyle
 // @connect      api.torn.com
 // @connect      ultimata.net
+// @connect      39th.online
 // @homepageURL  https://github.com/Eaglewing91/39th-War-Room
 // @updateURL    https://raw.githubusercontent.com/Eaglewing91/39th-War-Room/main/39th-War-Room.user.js
 // @downloadURL  https://raw.githubusercontent.com/Eaglewing91/39th-War-Room/main/39th-War-Room.user.js
@@ -21,13 +22,16 @@
 // ==/UserScript==
 
 /*
- * Terms of use
- * | Data Storage          | Only locally: your settings and your API key. The last reading is kept on this device    |
- * |                       | for under a minute, so the window can carry on when you change Torn page.                |
- * | Data Sharing          | Nobody. A dib you place is sent to ultimata.net and shown to your faction there.          |
- * | Purpose of Use        | Competitive advantage: faster war status and dibs during ranked wars.                     |
- * | Key Storage & Sharing | Stored locally, used only for Torn API calls. Not shared; never sent to ultimata.net.     |
+ * Terms of use (shown, and agreed to, in the Key box before the key can be used)
+ * | Data Storage          | Only locally: your key, your settings and the last reading (under a minute). Dibs you     |
+ * |                       | place are kept by 39th for the war.                                                       |
+ * | Data Sharing          | Faction: your dibs are shown to your faction on 39th.                                     |
+ * | Purpose of Use        | Competitive advantage: ranked war status, dibs and targets.                               |
+ * | Key Storage & Sharing | Stored / Shared with other services: kept on this device; sent to 39th (39th.online) for   |
+ * |                       | dibs, your targets and stat estimates. 39th says it checks the key with Torn and does not |
+ * |                       | save it. Never sent anywhere else.                                                        |
  * | Key Access Level      | Public.                                                                                   |
+ * 39th: https://39th.online/  ·  Battle Stats Predictor (optional): https://www.torn.com/forums.php#/p=threads&f=67&t=16290324
  *
  * Compliance notes
  * - A "39th War Room" button is added to your own faction page, under Torn's war list. The page you are viewing is
@@ -52,9 +56,10 @@
  * - Stats source (your choice): the site's spies, or figures Battle Stats Predictor by TDup has already saved on this
  *   device. BSP's data is only read; no request is made for it and its key is never read.
  *   BSP's terms: https://www.torn.com/forums.php#/p=threads&f=67&t=16290324
- * - Dib / Undib: one real press sends one dib message to ultimata.net. Scripted presses are ignored.
- * - R (refresh a dib you hold): one real press releases the dib and takes it again, two dib messages to ultimata.net.
- *   The second is sent only after the site confirms the first.
+ * - 39th script API (39th.online, with your key, no cookies): your war, your targets and stat estimates (about once a
+ *   minute) and the dibs list (every 2 seconds; an unchanged list costs almost nothing).
+ * - Dib / Undib / Swap: one real press sends one dib request to 39th.online. Scripted presses are ignored.
+ * - R (refresh a dib you hold): one real press sends two: release, then take it again.
  */
 
 (function () {
@@ -92,9 +97,21 @@ function pump() {
   }
 }
 const tornErr = (msg, code) => { const e = new Error(msg); e.code = code; return e; };
+// The key is used only after the terms in the Key box are agreed to (again if they change).
+const TOS_VER = 1;
+const tosOk = () => Number(GM_getValue('tos_ok', 0)) === TOS_VER;
+const keyOk = () => !!GM_getValue('api_key', '') && tosOk();
+const TOS_HTML = `<table class="tos"><tbody>
+  <tr><td>Data Storage</td><td>Only locally: your key, settings and the last reading (under a minute). Dibs you place are kept by 39th for the war.</td></tr>
+  <tr><td>Data Sharing</td><td>Faction: your dibs are shown to your faction on 39th.</td></tr>
+  <tr><td>Purpose of Use</td><td>Competitive advantage: ranked war status, dibs and targets.</td></tr>
+  <tr><td>Key Storage &amp; Sharing</td><td>Stored / Shared with other services: kept on this device and sent to 39th for dibs, targets and estimates. 39th says it checks the key with Torn and does not save it.</td></tr>
+  <tr><td>Key Access Level</td><td>Public</td></tr></tbody></table>
+  <div class="note" style="margin:4px 0"><a href="https://39th.online/" target="_blank" rel="noopener">39th</a> · <a href="https://www.torn.com/api.html" target="_blank" rel="noopener">Torn API</a></div>`;
 function api(path, params, opt) {
   const key = String(GM_getValue('api_key', '') || '');
   if (!key) return Promise.reject(tornErr('No API key.', 'nokey'));
+  if (!tosOk()) return Promise.reject(tornErr('Agree to the terms first.', 'tos'));
   const u = new URL('https://api.torn.com' + path); Object.keys(params || {}).forEach((k) => u.searchParams.set(k, params[k])); u.searchParams.set('comment', '39thWarRoom');
   const ck = path, ttl = Math.max(0, Number(opt && opt.ttl) || 0) * 1000, hit = cache.get(ck);
   if (ttl && hit && now() - hit.at < ttl) return Promise.resolve(hit.v);
@@ -162,6 +179,7 @@ GM_addStyle(`.wr39w,#wr39-open{--wr39-bg:#111113;--wr39-s1:#18181b;--wr39-s2:#20
     .wr39w input[type=checkbox],.wr39w input[type=radio],.wr39w input[type=range]{accent-color:var(--wr39-accent-fill)}
     .wr39w .pill{display:inline-block;white-space:nowrap;max-width:150px;overflow:hidden;text-overflow:ellipsis;vertical-align:middle;font-size:12px;font-weight:700;padding:1px 8px;border-radius:999px;background:var(--wr39-s3);color:var(--wr39-muted) !important}
     .wr39w .pill.mode{background:var(--wr39-accent-fill);color:var(--wr39-accent-ink) !important;max-width:220px}
+    .wr39w .bt{font-size:10.5px;letter-spacing:.03em}.wr39w tr.sx td{font-size:12px;padding-top:0 !important;color:var(--wr39-muted) !important}.wr39w tr.sx b{color:var(--wr39-text)}.wr39w td[data-act=stat]{cursor:pointer}
     .wr39w .pill.ok{background:var(--wr39-good-soft);color:var(--wr39-good) !important}.wr39w .pill.hosp{background:var(--wr39-bad-soft);color:var(--wr39-bad) !important}
     .wr39w .pill.trav{background:rgba(147,197,253,.14);color:var(--wr39-info) !important}.wr39w .pill.jail{background:var(--wr39-warn-soft);color:var(--wr39-warn) !important}
     .wr39w .bar{height:8px;background:var(--wr39-s3);border-radius:999px;overflow:hidden;margin:4px 0}.wr39w .bar i{display:block;height:100%;background:var(--wr39-accent-fill)}
@@ -172,14 +190,15 @@ GM_addStyle(`.wr39w,#wr39-open{--wr39-bg:#111113;--wr39-s1:#18181b;--wr39-s2:#20
   .wr39w .tw-p{margin-left:auto}.wr39w .tw-p + .tw-k{margin-left:0}.wr39w .tw-k{margin-left:auto}.wr39w .tw-k + .tw-x{margin-left:0}
   .wr39w.pop{box-sizing:border-box;left:0 !important;top:0 !important;right:0 !important;bottom:0 !important;width:100vw !important;height:100vh;max-height:100vh !important;border-radius:0;border-left:0;border-right:0;z-index:2147483647}.wr39w.pop .tw-hd{cursor:default}
   .wr39w .tw-key{display:none;padding:10px 12px;border-bottom:1px solid var(--wr39-line);background:var(--wr39-s1)}.wr39w .tw-key.open{display:block}
-  .wr39w .tw-key input{flex:1;min-width:0}
+  .wr39w .tw-key input{flex:1;min-width:0}.wr39w .tw-key input[type=checkbox]{flex:none}
+  .wr39w .tw-key table.tos{margin:8px 0 2px;font-size:12px}.wr39w .tw-key table.tos td{padding:3px 6px !important}.wr39w .tw-key table.tos td:first-child{color:var(--wr39-muted) !important;white-space:nowrap}
   #wr39-open{clear:both;display:block;width:100%;margin:10px 0;padding:9px 12px;box-sizing:border-box;border:1px solid var(--wr39-line);border-left:3px solid var(--wr39-accent-fill);border-radius:var(--wr39-r2);background:var(--wr39-s1);color:var(--wr39-text);font:600 13.5px/1.3 var(--wr39-font);text-align:left;cursor:pointer}
   #wr39-open:hover{border-color:var(--wr39-accent)}#wr39-open.on{background:var(--wr39-s3)}`);
 function makeWindow(id, title, sub) {
   const el = document.createElement('div'); el.id = 'wr39w-' + id; el.className = 'wr39w'; el.setAttribute('role', 'dialog'); el.setAttribute('aria-label', title);
   el.innerHTML = `<div class="tw-hd"><span class="tw-t">${esc(title)}</span><span class="tw-s">${esc(sub || '')}</span>${POPOUT ? '' : '<button type="button" class="b tw-p" title="Open in its own window, so it stays up while you change Torn pages">Own window</button>'}<button type="button" class="b tw-k">Key</button><button type="button" class="tw-x" aria-label="Close">✕</button></div>
     <div class="tw-key"><div class="row" style="flex-wrap:nowrap"><input type="password" autocomplete="off" placeholder="Torn API key (Public)" aria-label="Torn API key"><button type="button" class="b pri" data-k="save">Save</button><button type="button" class="b" data-k="clear">Remove</button></div>
-    <div class="note" style="margin:6px 0 0">Kept on this device. Used only for the Torn API.</div></div><div class="tw-bd"></div>`;
+    ${TOS_HTML}<label class="row note" style="margin:0"><input type="checkbox" data-tos> I agree to these terms</label><div class="note bad" data-tosmsg style="margin:4px 0 0"></div></div><div class="tw-bd"></div>`;
   (document.body || document.documentElement).appendChild(el);
   const pos = POPOUT ? null : GM_getValue('winpos', null);
   if (POPOUT) el.classList.add('pop');
@@ -191,11 +210,12 @@ function makeWindow(id, title, sub) {
     const up = () => { document.removeEventListener('pointermove', mv); document.removeEventListener('pointerup', up); const rr = el.getBoundingClientRect(); GM_setValue('winpos', { x: Math.round(rr.left), y: Math.round(rr.top) }); };
     document.addEventListener('pointermove', mv); document.addEventListener('pointerup', up);
   });
-  const body = el.querySelector('.tw-bd'), keyBox = el.querySelector('.tw-key');
+  const body = el.querySelector('.tw-bd'), keyBox = el.querySelector('.tw-key'), tick = keyBox.querySelector('[data-tos]'), msg = keyBox.querySelector('[data-tosmsg]');
+  const openKey = () => { tick.checked = tosOk(); msg.textContent = GM_getValue('api_key', '') && !tosOk() ? 'Agree to the terms to use your saved key.' : ''; keyBox.classList.add('open'); };
   const w = {
     el, body,
     isOpen: () => el.classList.contains('open'),
-    open() { el.classList.add('open'); if (!POPOUT) GM_setValue('winopen', true); if (!GM_getValue('api_key', '')) keyBox.classList.add('open'); w.onopen && w.onopen(); },
+    open() { el.classList.add('open'); if (!POPOUT) GM_setValue('winopen', true); if (!keyOk()) openKey(); w.onopen && w.onopen(); },
     close() { el.classList.remove('open'); if (!POPOUT) GM_setValue('winopen', false); w.onclose && w.onclose(); },
     wasOpen: () => !!GM_getValue('winopen', false),
     set(html) { body.innerHTML = html; },
@@ -203,20 +223,26 @@ function makeWindow(id, title, sub) {
   el.querySelector('.tw-x').onclick = () => { if (POPOUT) { try { GM_setValue('popAt', 0); } catch (e) {} window.close(); } else w.close(); };
   // Your click opens your faction page in a small window of its own; War Room fills that window and this one is closed here.
   if (!POPOUT) el.querySelector('.tw-p').onclick = (e) => { if (!e.isTrusted) return; const win = window.open('https://www.torn.com/factions.php?step=your&type=1', POP_NAME, 'popup=yes,width=580,height=900'); if (win) w.close(); };
-  el.querySelector('.tw-k').onclick = () => keyBox.classList.toggle('open');
+  el.querySelector('.tw-k').onclick = () => (keyBox.classList.contains('open') ? keyBox.classList.remove('open') : openKey());
   keyBox.addEventListener('click', (e) => {
     const b = e.target.closest('[data-k]'); if (!b) return; const inp = keyBox.querySelector('input');
-    if (b.dataset.k === 'save') { const v = inp.value.trim(); if (!/^[A-Za-z0-9]{16}$/.test(v)) { inp.value = ''; inp.placeholder = 'A Torn key is 16 letters and numbers'; return; } GM_setValue('api_key', v); }
-    else GM_setValue('api_key', '');
-    inp.value = ''; cache.clear(); w.onkey && w.onkey(); keyBox.classList.toggle('open', !GM_getValue('api_key', '')); if (w.isOpen()) { w.close(); w.open(); }
+    if (b.dataset.k === 'save') {
+      const v = inp.value.trim();
+      if (v && !/^[A-Za-z0-9]{16}$/.test(v)) { inp.value = ''; inp.placeholder = 'A Torn key is 16 letters and numbers'; return; }
+      if (!v && !GM_getValue('api_key', '')) { msg.textContent = 'Enter your key.'; return; }
+      if (!tick.checked) { msg.textContent = 'Tick to agree to the terms first.'; return; }
+      if (v) GM_setValue('api_key', v);
+      GM_setValue('tos_ok', TOS_VER); msg.textContent = '';
+    } else GM_setValue('api_key', '');
+    inp.value = ''; cache.clear(); w.onkey && w.onkey(); keyBox.classList.toggle('open', !keyOk()); if (w.isOpen()) { w.close(); w.open(); }
   });
   return w;
 }
 const tucc = { esc, fmt, api, every, alert: alertUser, ui: { window: makeWindow }, menu: (label, fn) => { try { GM_registerMenuCommand(label, fn); } catch (e) {} } };
 
 /* ---------- War Room ---------- */
-const S = { stats: GM_getValue('stats', 'spy') === 'bsp' ? 'bsp' : 'spy', alerts: GM_getValue('alerts', true) !== false, filter: GM_getValue('filter', 'all'), chainWatch: !!GM_getValue('chainWatch', false), enemyManual: GM_getValue('enemyManual', ''), sort: GM_getValue('sort', ''), speed: [1, 5, 30].includes(Number(GM_getValue('speed', 5))) ? Number(GM_getValue('speed', 5)) : 5, feedUrl: String(GM_getValue('feedUrl', '') || ''), feedData: '', free: !!GM_getValue('free', false), site: !!GM_getValue('site', /^https:\/\/(www\.)?ultimata\.net\//.test(String(GM_getValue('feedUrl', '') || ''))) };
-const save = () => { GM_setValue('stats', S.stats); GM_setValue('alerts', S.alerts); GM_setValue('filter', S.filter); GM_setValue('chainWatch', S.chainWatch); GM_setValue('enemyManual', S.enemyManual); GM_setValue('sort', S.sort); GM_setValue('speed', S.speed); GM_setValue('feedUrl', S.feedUrl); GM_setValue('feedData', S.feedData); GM_setValue('free', S.free); GM_setValue('site', S.site); };
+const S = { more: (() => { try { const o = JSON.parse(GM_getValue('more', '') || '{}'); return o && typeof o === 'object' ? o : {}; } catch (e) { return {}; } })(), moreOpen: !!GM_getValue('moreOpen', false), stats: GM_getValue('stats', 'spy') === 'bsp' ? 'bsp' : 'spy', alerts: GM_getValue('alerts', true) !== false, filter: GM_getValue('filter', 'all'), chainWatch: !!GM_getValue('chainWatch', false), enemyManual: GM_getValue('enemyManual', ''), sort: GM_getValue('sort', ''), speed: [1, 5, 30].includes(Number(GM_getValue('speed', 5))) ? Number(GM_getValue('speed', 5)) : 5, feedUrl: String(GM_getValue('feedUrl', '') || ''), feedData: '', free: !!GM_getValue('free', false), site: !!GM_getValue('site', /^https:\/\/(www\.)?ultimata\.net\//.test(String(GM_getValue('feedUrl', '') || ''))) };
+const save = () => { GM_setValue('more', JSON.stringify(S.more || {})); GM_setValue('moreOpen', S.moreOpen); GM_setValue('stats', S.stats); GM_setValue('alerts', S.alerts); GM_setValue('filter', S.filter); GM_setValue('chainWatch', S.chainWatch); GM_setValue('enemyManual', S.enemyManual); GM_setValue('sort', S.sort); GM_setValue('speed', S.speed); GM_setValue('feedUrl', S.feedUrl); GM_setValue('feedData', S.feedData); GM_setValue('free', S.free); GM_setValue('site', S.site); };
 
 /* ---------- battle stats shown in the table: the 39th site's spies, or Battle Stats Predictor's saved figures (your choice) ---------- */
 const BSP = 'tdup.battleStatsPredictor.', BSP_LINK = 'https://www.torn.com/forums.php#/p=threads&f=67&t=16290324';
@@ -239,14 +265,31 @@ function bspOf(id) {
   return spy && Number(spy.total) > tbs ? { total: Number(spy.total), at: spyAt, label: 'BSP spy' } : { total: tbs, at, label: 'BSP prediction' };
 }
 const myTotal = () => { const o = lsJson(BSP + 'playerBattleStats'); if (!o) return 0; const t = Number(o.TBS) || [o.Str, o.Def, o.Spd, o.Dex].reduce((a, v) => a + (Number(v) || 0), 0); return t > 0 ? t : 0; };
+const moreSet = () => { const F = S.more || {}; return !!(F.min || F.max || (F.build && F.build !== 'any') || (F.match && F.match !== 'any') || F.act); };
 const short = (n) => (n >= 1e12 ? (n / 1e12).toFixed(2) + 't' : n >= 1e9 ? (n / 1e9).toFixed(2) + 'b' : n >= 1e6 ? (n / 1e6).toFixed(1) + 'm' : n >= 1e3 ? Math.round(n / 1e3) + 'k' : String(Math.round(n)));
+// Build type from the four stats: tank, glass cannon, balanced, or the stat it leans on.
+const BUILDS = [['tank', 'Tank'], ['glass', 'Glass cannon'], ['bal', 'Balanced'], ['str', 'Strength'], ['spd', 'Speed'], ['def', 'Defence'], ['dex', 'Dexterity']];
+const BUILD_TAG = { tank: 'TNK', glass: 'GLS', bal: 'BAL', str: 'STR', spd: 'SPD', def: 'DEF', dex: 'DEX' };
+function buildOf(b) {
+  if (!b || !(b.str > 0 && b.def > 0 && b.spd > 0 && b.dex > 0)) return '';
+  const t = b.str + b.def + b.spd + b.dex, sh = { str: b.str / t, def: b.def / t, spd: b.spd / t, dex: b.dex / t };
+  if (sh.def + sh.dex >= 0.62) return 'tank';
+  if (sh.str + sh.spd >= 0.62 && sh.def < 0.15) return 'glass';
+  const top = Object.keys(sh).sort((x, y) => sh[y] - sh[x])[0];
+  return sh[top] < 0.3 ? 'bal' : top;
+}
+// "500m", "2.5b", "1t" or a plain number.
+const parseAmt = (v) => { const m = /^\s*([\d.]+)\s*([kmbt]?)\s*$/i.exec(String(v || '')); return m ? Number(m[1]) * ({ '': 1, k: 1e3, m: 1e6, b: 1e9, t: 1e12 }[m[2].toLowerCase()]) : 0; };
+const breakdown = (b) => [['Strength', b.str], ['Defence', b.def], ['Speed', b.spd], ['Dexterity', b.dex]].filter((x) => x[1] > 0).map((x) => `${x[0]} <b>${short(x[1])}</b>`).join(' · ') + (buildOf(b) ? ` · ${BUILDS.find((x) => x[0] === buildOf(b))[1]}` : '') + (b.label ? ` <span class="muted">· ${esc(b.label)}${b.at ? ', ' + Math.floor((Date.now() - b.at) / 86400000) + 'd old' : ''}</span>` : (b.at ? ` <span class="muted">· spy ${Math.floor((Date.now() - b.at) / 86400000)}d old</span>` : ''));
+let openStat = 0;
 function statCell(b, mine) {
   if (!b) return '<span class="muted">–</span>';
   const r = mine ? b.total / mine : 0, cls = !mine ? '' : r <= 0.75 ? 'good' : r <= 1.25 ? 'warn' : 'bad';
   const days = b.at ? Math.floor((Date.now() - b.at) / 86400000) : -1;
   const tip = [['Strength', b.str], ['Defence', b.def], ['Speed', b.spd], ['Dexterity', b.dex]].filter((x) => x[1] > 0).map((x) => x[0] + ' ' + short(x[1]));
   if (days >= 0) tip.push((b.label || 'Spy') + ' ' + (days ? days + 'd old' : 'today'));
-  return `<span class="${cls}" title="${esc(tip.join('\n'))}" style="cursor:help">${short(b.total)}</span>`;
+  const bt = buildOf(b);
+  return `<span class="${cls}" title="${esc(tip.join('\n'))}" style="cursor:pointer">${b.est ? '~' : ''}${short(b.total)}</span>${bt ? ` <span class="muted bt" title="${BUILDS.find((x) => x[0] === bt)[1]}">${BUILD_TAG[bt]}</span>` : ''}`;
 }
 
 let own = null;          // { id, name, at }
@@ -295,8 +338,8 @@ const spyOf = (d) => { if (!d || !(Number(d.total) > 0)) return null; const q = 
 const side = { me: null, meAt: 0, groups: [], groupsAt: 0 };
 const ffOf = (m) => (side.me && side.me.bs && m.spy && m.spy.bs ? Math.min(3, 1 + (8 / 3) * m.spy.bs / side.me.bs) : 0);
 const myTargets = () => new Set((feed.assigned || []).filter((x) => (myId && x.p === myId) || (x.p < 0 && side.groups.includes(-x.p))).map((x) => x.t));
-// While the site is on it is read once a second. This costs no Torn API calls.
-const feedMin = () => 900;
+// While the site is on, its war data is read every second. This costs no Torn API calls.
+const feedMin = () => 900;   // the full war data (statuses and spies) is read every second
 const feed = { fails: 0, retryAt: 0, live: false, ms: 0, error: '', open: false, found: 0, askedAt: 0, dibs: null, rules: null, assigned: [] };
 const pick = (o, keys) => { for (const k of keys) if (o && o[k] != null && o[k] !== '') return o[k]; return undefined; };
 const looksLikeMember = (m) => !!m && typeof m === 'object' && pick(m, ['id', 'user_id', 'userId', 'userID', 'player_id', 'playerId', 'XID']) != null && pick(m, ['name', 'username', 'player_name', 'playerName']) != null;
@@ -326,28 +369,89 @@ function feedMembers(list) {
   }).filter(Boolean);
 }
 const feedGet = () => feedGetAt('https://' + SITE + '/api/war/' + siteId());
-// Finds the current war on the site: the newest one against the faction you are fighting (or the newest, if none is known).
+/* ---------- 39th script API (39th.online): sent with your key, never with cookies ---------- */
+const SITE_API = 'https://39th.online/api/v1';
+const qs = (o) => Object.keys(o).map((k) => k + '=' + encodeURIComponent(o[k])).join('&');
+const siteApi = (method, path, body) => new Promise((resolve) => {
+  try { GM_xmlhttpRequest({ method, url: SITE_API + path, anonymous: true, timeout: 15000, data: body ? JSON.stringify(body) : undefined,
+    headers: body ? { 'Content-Type': 'application/json', Accept: 'application/json' } : { Accept: 'application/json' },
+    onload: (r) => { let j = null; try { j = JSON.parse(r.responseText); } catch (e) {} resolve({ status: r.status, json: j }); },
+    onerror: () => resolve({ status: 0, json: null }), ontimeout: () => resolve({ status: 0, json: null }) });
+  } catch (e) { resolve({ status: 0, json: null }); }
+});
+const KEY = () => String(GM_getValue('api_key', '') || '');
+const dib = { warId: 0, version: '', off: 0, fails: 0, nextAt: 0, polling: false };
+const est = { warId: 0, retryAt: 0, by: {} };
+const warGone = (r) => r.status === 403 || (r.json && r.json.outcome === 'war_ended') || (r.status === 404 && !(r.json && r.json.outcome === 'target_unknown'));
+// The dibs list as 39th sends it: who holds each target, whether it is you, and when each dib lapses.
+function applyDibs(d) {
+  if (!d || Number(d.war_id) !== dib.warId) return;
+  const sv = Date.parse(d.server_time || ''); if (sv) dib.off = sv - Date.now();
+  if (d.version != null) dib.version = String(d.version).slice(0, 80);
+  const out = {}, tg = d.targets && typeof d.targets === 'object' ? d.targets : {};
+  Object.keys(tg).slice(0, 500).forEach((k) => {
+    const rows = (Array.isArray(tg[k]) ? tg[k] : []).filter((x) => x && typeof x === 'object').map((x) => { const ex = Date.parse(x.expires_at || ''); return { name: typeof x.dibser_name === 'string' ? x.dibser_name.slice(0, 30) : '', mine: x.is_you === true, end: ex ? nowS() + Math.round((ex - Date.now() - dib.off) / 1000) : 0 }; }).filter((x) => !x.end || x.end > nowS());
+    if (rows.length && Number(k) > 0) out[Number(k)] = rows;
+  });
+  const c = d.config && typeof d.config === 'object' ? d.config : {};
+  feed.dibs = out;
+  feed.rules = { mine: Number(c.max_dibs) || 0, expire: Number(c.auto_undibs) || 0, count: Number(d.your_dibs_count) || 0, full: (Array.isArray(d.full_target_ids) ? d.full_target_ids : []).slice(0, 500).map(Number) };
+}
+// Your war on 39th, found from the faction you are fighting; it also carries your targets and target groups.
 async function findWar(me, enemy) {
   found.at = Date.now(); found.enemy = enemy ? enemy.id : 0;
-  const j = JSON.parse(await siteReq('GET', 'https://' + SITE + '/api/wars?selected_faction=' + encodeURIComponent(me.id) + '&search=&page=1&rowCount=20'));
-  const list = (j && Array.isArray(j.wars) ? j.wars : []).filter((x) => x && x.active !== false && Number(x.id) > 0);
-  const hit = enemy && enemy.id ? list.find((x) => Number(x.factionid) === enemy.id) : list[0];
-  found.id = hit ? Number(hit.id) : 0;
-  if (!found.id) throw new Error('No war on the site for this faction.');
+  if (!enemy || !enemy.id) { found.id = 0; return; }
+  const r = await siteApi('GET', '/wars/byfaction?' + qs({ key: KEY(), id: enemy.id }));
+  const war = r.status === 200 && r.json && !r.json.error ? r.json.data : null;
+  if (!war || !(Number(war.id) > 0)) { found.id = 0; throw new Error(r.status === 0 ? 'Could not reach 39th.' : 'No war on 39th for this enemy.'); }
+  found.id = Number(war.id);
+  feed.assigned = (Array.isArray(war.assigned_targets) ? war.assigned_targets : []).slice(0, 500).map((x) => ({ t: Number(x && x.target_id) || 0, p: Number(x && x.player_id) || 0 })).filter((x) => x.t && x.p);
+  side.groups = (Array.isArray(war.groups) ? war.groups : []).filter((g) => g && Array.isArray(g.war_faction_group_players) && g.war_faction_group_players.some((q) => Number(q && q.player_id) === myId)).map((g) => Number(g.id));
 }
-// Dibs limits and assigned targets carried in the war data.
+// 39th's stat estimates for this war: once per war, again a minute later if it fails.
+async function loadEst() {
+  const id = siteId(); if (!id || !keyOk() || est.warId === id || Date.now() < est.retryAt) return;
+  est.warId = id;
+  const r = await siteApi('GET', '/wars/estimates?' + qs({ key: KEY(), war_id: id })), d = r.json && r.json.data;
+  if (!Array.isArray(d)) { est.warId = 0; est.retryAt = Date.now() + 60000; return; }
+  est.by = {}; d.slice(0, 300).forEach((x) => { if (x && Number(x.player_id) > 0 && Number(x.total) > 0) est.by[Number(x.player_id)] = { total: Number(x.total), range: String(x.range || '').slice(0, 20) }; });
+  lastSig = ''; render();
+}
+// The dibs list: asked every 2 seconds; "unchanged" answers carry no data. Slows down to 30 seconds if 39th does not answer.
+const dibsOn = () => S.site && siteId() > 0 && keyOk() && !locked;
+async function dibsTick() {
+  if (!dibsOn() || dib.polling || Date.now() < dib.nextAt) return;
+  if (dib.warId !== siteId()) { dib.warId = siteId(); dib.version = ''; feed.dibs = null; }
+  dib.polling = true;
+  const r = await siteApi('GET', '/wars/dibsstatus?' + qs({ key: KEY(), war_id: dib.warId, version: dib.version }));
+  dib.polling = false;
+  if (r.status === 304 || (r.status === 200 && r.json && r.json.data)) {
+    if (r.status === 200) { applyDibs(r.json.data); feed.dibErr = ''; lastSig = ''; render(); }
+    dib.fails = 0; dib.nextAt = Date.now() + 1800; return;
+  }
+  if (warGone(r)) { Object.assign(found, { id: 0, at: 0 }); feed.dibs = null; }
+  dib.fails++; dib.nextAt = Date.now() + Math.min(30000, 2000 * Math.pow(2, dib.fails));
+}
+// One request per action: dibs, undibs, override (Swap). R sends undibs then dibs.
+async function sendDib(id, actions) {
+  for (const action of actions) {
+    const r = await siteApi('POST', '/wars/dibs', { key: KEY(), war_id: Number(dib.warId), target_id: Number(id), action });
+    const j = r.json || {};
+    if (j.data) applyDibs(j.data);
+    if (j.outcome === 'limit_reached') throw new Error('Dibs limit reached.');
+    if (!(r.status >= 200 && r.status < 300)) throw new Error(String(j.message || (r.status ? 'Dib failed (' + r.status + ').' : 'Could not reach 39th.')).slice(0, 120));
+  }
+}
+// The war's own push-warning setting, from the war data.
 function siteExtras(j) {
   const a = (j && j.war && typeof j.war === 'object' && j.war) || {};
-  feed.rules = { mine: Number(a.max_dibs_one_person) || 0, per: Number(a.max_dibs) || 0, expire: Number(a.auto_undibs) || 0 };   // expire: seconds before the site drops a dib
   feed.push = { n: Number(a.medout_alert_count) || 0, secs: Number(a.medout_alert_window_seconds) || 0 };   // the site's own "several out early" setting for this war
-  feed.assigned = (Array.isArray(a.wars_assigned_targets) ? a.wars_assigned_targets : []).slice(0, 500).map((x) => ({ t: Number(x && x.target_id) || 0, p: Number(x && x.player_id) || 0 })).filter((x) => x.t && x.p);
 }
 // Your own spy (hourly) for fair fight, and your target groups (every 10 minutes, only when a group has targets).
 function siteSide(me) {
   if (!myId) return;
   const done = () => { lastSig = ''; render(); };
   if (Date.now() - side.meAt > 3600000) { side.meAt = Date.now(); siteReq('GET', 'https://' + SITE + '/api/spybase/player/' + myId + '?maxRange=15768000').then((t) => { side.me = spyOf((JSON.parse(t) || {}).data); done(); }).catch(() => {}); }
-  if (feed.assigned.some((x) => x.p < 0) && Date.now() - side.groupsAt > 600000) { side.groupsAt = Date.now(); siteReq('GET', 'https://' + SITE + '/api/war/groups?facid=' + encodeURIComponent(me.id)).then((t) => { const g = (JSON.parse(t) || {}).groups; side.groups = (Array.isArray(g) ? g : []).filter((x) => (x.war_faction_group_players || []).some((q) => Number(q.player_id) === myId)).map((x) => Number(x.id)); done(); }).catch(() => {}); }
 }
 function feedGetAt(url) {
   return new Promise((resolve, reject) => {
@@ -370,28 +474,6 @@ function feedGetAt(url) {
     } catch (e) { reject(new Error('Could not reach the site.')); }
   });
 }
-// Dibs, if the site's data carries a list of them: which enemy is claimed, and by whom when the site says.
-function seekDibs(o, depth) {
-  if (!o || typeof o !== 'object' || depth > 2) return null;
-  if (Array.isArray(o.dibs)) return o.dibs;
-  if (o.dibs && typeof o.dibs === 'object') return Object.keys(o.dibs).map((k) => (o.dibs[k] && typeof o.dibs[k] === 'object' ? Object.assign({ target_id: /^\d+$/.test(k) ? Number(k) : undefined }, o.dibs[k]) : { target_id: Number(k), dibser_name: String(o.dibs[k]) }));
-  if (Array.isArray(o)) return null;
-  for (const k of Object.keys(o)) { const r = o[k] && typeof o[k] === 'object' && !Array.isArray(o[k]) ? seekDibs(o[k], depth + 1) : null; if (r) return r; }
-  return null;
-}
-function feedDibs(list) {
-  const out = {};
-  for (const d of (list || []).slice(0, 500)) {
-    if (!d || typeof d !== 'object' || d.expired === true) continue;   // a dib the site has already timed out is not a dib
-    const tgt = Number(pick(d, ['target_id', 'targetId', 'target', 'targetid', 'dibbed_id', 'dibbedId', 'enemy_id', 'enemyId', 'victim_id', 'player_id', 'playerId', 'XID']));
-    if (!(tgt > 0)) continue;
-    let who = pick(d, ['dibser_name', 'dibserName', 'dibser', 'by_name', 'byName', 'player_name', 'playername', 'username', 'user_name', 'name']);
-    if (typeof who !== 'string' && d.player) { try { const q = typeof d.player === 'string' ? JSON.parse(d.player) : d.player; if (q && typeof q.name === 'string') who = q.name; } catch (e) {} }
-    const by = Number(pick(d, ['dibser_id', 'dibserId', 'by_id', 'byId', 'by', 'user_id', 'userId'].concat(d.target_id != null || d.targetId != null ? ['player_id', 'playerId'] : []))) || 0;
-    (out[tgt] = out[tgt] || []).push({ name: typeof who === 'string' ? who.slice(0, 30) : '', by, at: Date.parse(pick(d, ['dibsed_at', 'dibsedAt', 'created_at', 'createdAt']) || '') || 0 });
-  }
-  return out;
-}
 // Placing a dib: one press sends one "dibs" message to your faction site over its own message channel (plain web
 // requests, your browser's login for that site, nothing added by TUCC). This only fits sites built that way.
 const siteReq = (method, url, body, ms) => new Promise((resolve, reject) => {
@@ -400,57 +482,10 @@ const siteReq = (method, url, body, ms) => new Promise((resolve, reject) => {
     onerror: () => reject(new Error('Could not reach the site.')), ontimeout: () => reject(new Error('The site did not answer.')) });
   } catch (e) { reject(new Error('Could not reach the site.')); }
 });
-const siteRoom = () => siteId();
 let dibBusy = false;
-async function siteDib(id, name, again) {
-  const room = siteRoom(), origin = 'https://' + SITE;
-  if (!room) throw new Error('No war found on the site.');
-  const at = () => origin + '/socket.io/?EIO=4&transport=polling&t=' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
-  let hello;
-  try { hello = await siteReq('GET', at()); } catch (e) { await siteReq('GET', origin + '/api/socket').catch(() => ''); hello = await siteReq('GET', at()); }
-  const sid = (/"sid":"([\w-]+)"/.exec(hello) || [])[1];
-  if (hello[0] !== '0' || !sid) throw new Error('This site does not take dibs this way.');
-  const u = () => at() + '&sid=' + encodeURIComponent(sid);
-  // Sites often keep each section on its own channel named after the page ("/war/123" -> "/war"); try that, then the plain one.
-  const seg = 'war';
-  let ch = '';
-  for (const c of seg ? ['/' + seg + ',', ''] : ['']) {
-    await siteReq('POST', u(), '40' + c);
-    const joined = await siteReq('GET', u(), null, 4000).catch(() => '');
-    if (joined.split('\x1e').some((pk) => pk.startsWith('40' + c))) { ch = c; break; }
-    if (!seg || c === '') throw new Error('The site refused: log in to it in this browser.');
-  }
-  // Join the war first and give the site a moment to recognise you, then send the dib on its own.
-  await siteReq('POST', u(), '42' + ch + JSON.stringify(['join-war-room', room]));
-  await siteReq('GET', u(), null, 900).catch(() => '');
-  // Send one dib message, then listen briefly for the site's own "dibs" notice: it confirms it and carries the fresh list.
-  const sendDib = async (ms) => {
-    await siteReq('POST', u(), '42' + ch + JSON.stringify(['dibs', Number(id), String(name), room]));
-    let ok = false; const until = Date.now() + ms;
-    while (!ok && Date.now() < until) {
-      const got = await siteReq('GET', u(), null, Math.max(300, until - Date.now())).catch(() => '');
-      if (!got) break;
-      for (const pk of got.split('\x1e')) { if (!pk.startsWith('42' + ch + '["dibs"')) continue; ok = true; try { const a = JSON.parse(pk.slice(2 + ch.length)); if (Array.isArray(a[1])) feed.dibs = feedDibs(a[1]); } catch (e) {} }
-    }
-    return ok;
-  };
-  const hangUp = () => siteReq('POST', u(), '41' + ch, 3000).catch(() => '').then(() => siteReq('POST', u(), '1', 3000).catch(() => ''));
-  let heard;
-  if (again) {
-    // Refresh: release, wait for the site to confirm, then take it again. If the release is not confirmed, stop there.
-    const mine = () => !!(feed.dibs && feed.dibs[id] && feed.dibs[id].some((x) => x.by === myId));
-    if (!(await sendDib(2500))) { hangUp(); throw new Error('Not confirmed by the site. Check your dib.'); }
-    if (mine()) { hangUp(); throw new Error('The site kept the dib as it was.'); }
-    heard = await sendDib(3500);
-    if (heard && !mine()) { hangUp(); throw new Error('Refresh failed. Dib again.'); }
-  } else heard = await sendDib(3500);
-  hangUp();
-  return heard;
-}
 let myId = 0;
 const whoAmI = () => { if (!myId) tucc.api('/v2/user/basic', {}, { ttl: 3600 }).then((j) => { myId = Number(j && j.profile && j.profile.id) || 0; if (myId) { lastSig = ''; render(); } }).catch(() => {}); };
 // The page to open for placing a dib: the address you pasted, if it is the page rather than the data address.
-const sitePage = () => 'https://' + SITE + '/war/' + siteId();
 const feedOn = () => S.site && siteId() > 0;
 
 let busy = false, lastSig = '';
@@ -482,7 +517,7 @@ function watchOuts(members, enemyId) {
     if (!first && was && was.hosp && !hosp) {
       const early = was.until - n > 3;
       if (early) outs.push({ t: Date.now(), id: m.id, name: m.name });
-      const mine = myId && dibs && dibs[m.id] && dibs[m.id].some((x) => x.by === myId);
+      const mine = dibs && dibs[m.id] && dibs[m.id].some((x) => x.mine);
       if (mine && S.alerts) tucc.alert({ id: 'out-' + m.id, title: `${m.name} is out of hospital${early ? ' early' : ''}`, text: 'Your dibbed target. Click to open the attack page.', url: 'https://www.torn.com/page.php?sid=attack&user2ID=' + encodeURIComponent(m.id), repeatAfter: 20 });
     }
     seen.set(m.id, { hosp, until });
@@ -524,16 +559,18 @@ async function load() {
         const e = r.factions.find((f) => Number(f.id) !== me.id);
         if (e) enemy = { id: Number(e.id), name: e.name || ('Faction ' + e.id) };
       }
-    } catch (e) { if (e.code === 'nokey') throw e; }
+    } catch (e) { if (e.code === 'nokey' || e.code === 'tos') throw e; }
     if (!enemy && /^\d+$/.test(String(S.enemyManual))) enemy = { id: Number(S.enemyManual), name: 'Faction ' + S.enemyManual, manual: true };
     const jobs = [slow('chain:' + me.id, ourGap(), () => chainAt(me.id)).catch(() => null)];
     // Members: from your faction site when an address is set and answering; otherwise from the Torn API.
     let fromFeed = null;
-    if (S.site && !(feedOk(S.feedUrl) && warIdOf(S.feedUrl)) && (Date.now() - found.at > 300000 || found.enemy !== (enemy ? enemy.id : 0))) { try { await findWar(me, enemy); feed.retryAt = 0; } catch (e) { feed.error = e.message; } }
+    whoAmI();
+    if (S.site && keyOk() && (Date.now() - found.at > 60000 || found.enemy !== (enemy ? enemy.id : 0))) { try { await findWar(me, enemy); feed.retryAt = 0; } catch (e) { feed.error = e.message; } }
+    if (S.site) loadEst().catch(() => {});
     if (feedOn() && Date.now() >= feed.retryAt && Date.now() - feed.askedAt < feedMin() && data.members.length && feed.live) fromFeed = data.members;
     else if (feedOn() && Date.now() >= feed.retryAt) {
       feed.askedAt = Date.now();
-      try { const r = await feedGet(); fromFeed = feedMembers(r.list); feed.found = fromFeed.length; { const dl = seekDibs(r.j, 0); feed.dibs = dl ? feedDibs(dl) : null; } feed.fails = 0; feed.live = true; feed.error = ''; siteExtras(r.j); whoAmI(); siteSide(me);
+      try { const r = await feedGet(); fromFeed = feedMembers(r.list); feed.found = fromFeed.length; feed.fails = 0; feed.live = true; feed.error = ''; siteExtras(r.j); whoAmI(); siteSide(me);
         const wd = r.j && r.j.warData && r.j.warData.data;
         // Score and chain counts as the site has them. A changed chain count means a hit landed: ask Torn for the new timer now.
         const rk = wd && wd.ranked && Array.isArray(wd.ranked.factions) ? wd.ranked.factions.map((f) => ({ id: Number(f.id), score: Number(f.score) || 0, chain: Number(f.chain) || 0 })) : null;
@@ -544,7 +581,7 @@ async function load() {
         if (!enemy && fe && Number(fe.id) > 0) enemy = { id: Number(fe.id), name: String(fe.name || 'Faction ' + fe.id).slice(0, 60) };
         if (!enemy) enemy = { id: 0, name: 'Faction site' };
       } catch (e) { feed.error = e.message; if (++feed.fails >= 3 || !feed.live) { feed.live = false; feed.retryAt = Date.now() + 30000; feed.fails = 0; } }
-    } else if (!feedOn()) { feed.live = false; if (!S.site) feed.error = ''; feed.dibs = null; feed.rules = null; feed.assigned = []; feed.rk = null; }
+    } else if (!feedOn()) { feed.live = false; if (!S.site) feed.error = ''; feed.rk = null; if (!dibsOn()) { feed.dibs = null; feed.rules = null; feed.assigned = []; } }
     if (enemy) {
       jobs.push(fromFeed ? Promise.resolve({ members: fromFeed }) : feedOn() && feed.live && data.members.length ? Promise.resolve({ members: data.members }) : !enemy.id ? Promise.resolve({ members: [] }) : tucc.api(`/v2/faction/${enemy.id}/members`, {}, { ttl: memberTtl() }).catch((e) => ({ __err: e })));
       jobs.push(!enemy.id ? Promise.resolve(null) : slow('chain:' + enemy.id, theirGap(), () => chainAt(enemy.id)).catch(() => null));
@@ -559,11 +596,11 @@ async function load() {
     }
   } catch (e) {
     if (e.code === 'locked') { busy = false; return; }
-    data = Object.assign({}, data, { error: e.code === 'nokey' ? 'Add your API key with the Key button. A Public key is enough.' : e.message, at: Date.now() });
+    data = Object.assign({}, data, { error: e.code === 'nokey' ? 'Add your API key with the Key button. A Public key is enough.' : e.code === 'tos' ? 'Press Key and agree to the terms to start.' : e.message, at: Date.now() });
   }
   busy = false;
   // Redraw only when something changed, so the list doesn't flicker or lose your place every second.
-  const d = data, sig = JSON.stringify([S.site, siteId(), feedOn(), feed.live, feed.error, feed.urlErr, feed.found, feed.dibs, feed.rules, feed.assigned, feed.rk && feed.rk.map((f) => f.score), S.alerts, (pushNow() || []).map((o) => o.id), side.me && side.me.total, side.groups, d.error, d.war && d.war.factions, d.war && d.war.template, d.war && d.war.target, !!tpl, d.enemy, chainKey(d.ourChain), chainKey(d.theirChain), d.members.map((m) => [m.id, m.name, m.level, m.status, m.last_action && m.last_action.status, m.spy && m.spy.total, m.rev])]) + (fullAt && Date.now() - fullAt < 20000 ? 's' : '');
+  const d = data, sig = JSON.stringify([S.site, siteId(), feedOn(), feed.live, feed.error, feed.urlErr, feed.found, feed.dibs, feed.rules, feed.assigned, est.warId, Object.keys(est.by).length, feed.rk && feed.rk.map((f) => f.score), S.alerts, (pushNow() || []).map((o) => o.id), side.me && side.me.total, side.groups, d.error, d.war && d.war.factions, d.war && d.war.template, d.war && d.war.target, !!tpl, d.enemy, chainKey(d.ourChain), chainKey(d.theirChain), d.members.map((m) => [m.id, m.name, m.level, m.status, m.last_action && m.last_action.status, m.spy && m.spy.total, m.rev])]) + (fullAt && Date.now() - fullAt < 20000 ? 's' : '');
   saveSnap();
   if (sig === lastSig && w.body.querySelector('table')) return;
   lastSig = sig;
@@ -665,41 +702,68 @@ function render() {
     const next = ms.filter((m) => group(m) === 'hospital' && Number(m.status.until) > nowS()).sort((a, b) => a.status.until - b.status.until);   // everyone in a Torn hospital, soonest out first
     const counts = { okay: 0, hospital: 0, travel: 0, jail: 0, online: 0 };
     ms.forEach((m) => { counts[group(m)] = (counts[group(m)] || 0) + 1; if (online(m) === 'online') counts.online++; });
-    const live = feedOn() && feed.live, dibs = live ? feed.dibs : null;
-    const rules = (live && feed.rules) || { mine: 0, per: 0, expire: 0 }, mineN = dibs && myId ? Object.keys(dibs).filter((k) => dibs[k].some((x) => x.by === myId)).length : 0, capped = rules.mine > 0 && mineN >= rules.mine;
-    const yours = live ? myTargets() : new Set();
+    const live = feedOn() && feed.live, dibs = dibsOn() && feed.dibs ? feed.dibs : null;
+    const rules = (dibs && feed.rules) || { mine: 0, expire: 0, count: 0, full: [] }, mineN = rules.count || (dibs ? Object.keys(dibs).filter((k) => dibs[k].some((x) => x.mine)).length : 0), capped = rules.mine > 0 && mineN >= rules.mine;
+    const yours = dibsOn() ? myTargets() : new Set();
     if (yours.size) { filters.push(['mine', 'Mine']); counts.mine = yours.size; }
-    const dibBtn = (m, label) => `<button type="button" class="b" data-act="dib" data-id="${esc(m.id)}" data-name="${esc(m.name || '')}"${dibBusy || (label === 'Dib' && capped) ? ' disabled' : ''}${label === 'Dib' && capped ? ' title="Dibs limit reached"' : ''}>${label}</button>`;
-    const dibCell = (m) => { const d = dibs[m.id]; if (!d) return dibBtn(m, 'Dib'); const mine = myId && d.some((x) => x.by === myId); const ends = rules.expire ? d.filter((x) => x.at).map((x) => Math.floor(x.at / 1000) + rules.expire).sort((a, b) => a - b)[0] : 0, left = ends ? ends - nowS() : 0; return `<span class="pill ${mine ? 'good' : 'warn'}">${esc(d.map((x) => x.name || (x.by ? '#' + x.by : 'Dibbed')).join(', '))}</span>${ends ? ` <span data-left="${ends}" data-clock title="Time before this dib lapses" class="${left < 60 ? 'bad' : 'muted'}">${left > 0 ? Math.floor(left / 60) + ':' + String(left % 60).padStart(2, '0') : '0:00'}</span>` : ''}${mine ? ' ' + dibBtn(m, 'Undib') + ` <button type="button" class="b" data-act="dib" data-again="1" data-id="${esc(m.id)}" data-name="${esc(m.name || '')}" title="Refresh this dib (release and take again)"${dibBusy ? ' disabled' : ''}>R</button>` : rules.per > d.length ? ' ' + dibBtn(m, 'Dib') : ''}`; };
+    const ACT = { Dib: 'dibs', Undib: 'undibs', Swap: 'override' };
+    const dibBtn = (m, label) => `<button type="button" class="b" data-act="dib" data-action="${ACT[label]}" data-id="${esc(m.id)}"${dibBusy ? ' disabled' : ''}${label === 'Swap' ? ' title="Dibs limit reached: replaces your oldest dib"' : ''}>${label}</button>`;
+    const clockOf = (end) => { const l = Math.max(0, end - nowS()); return ` <span data-left="${end}" data-clock title="Time before this dib lapses" class="${l < 60 ? 'bad' : 'muted'}">${Math.floor(l / 60)}:${String(l % 60).padStart(2, '0')}</span>`; };
+    const dibCell = (m) => {
+      const d = dibs[m.id] || [], mine = d.some((x) => x.mine), full = rules.full.includes(m.id), end = d.map((x) => x.end).filter(Boolean).sort((a, b) => a - b)[0] || 0;
+      const who = d.length ? `<span class="pill ${mine ? 'good' : 'warn'}">${esc(d.map((x) => x.name || 'Dibbed').join(', '))}</span>${end ? clockOf(end) : ''}` : '';
+      const btns = mine ? dibBtn(m, 'Undib') + ` <button type="button" class="b" data-act="dib" data-again="1" data-id="${esc(m.id)}" title="Refresh this dib (release and take again)"${dibBusy ? ' disabled' : ''}>R</button>` : full ? '' : dibBtn(m, capped ? 'Swap' : 'Dib');
+      return who + (who && btns ? ' ' : '') + btns;
+    };
     const tag = (m) => `${m.rev ? ' <span class="good" title="Revives on" style="font-size:15px;line-height:1">♥</span>' : ''}${yours.has(m.id) ? ' <span class="pill good">Yours</span>' : ''}`;
-    whoAmI();
-    const nextUp = dibs && S.free ? next.filter((m) => !dibs[m.id]) : next;
-    html += `<div class="row" style="margin-bottom:6px">${filters.map(([k, l]) => `<button type="button" class="b${(S.filter === 'mine' && !yours.size ? 'all' : S.filter) === k ? ' pri' : ''}" data-filter="${k}">${l}${k === 'all' ? ` ${ms.length}` : counts[k] != null ? ` ${counts[k]}` : ''}</button>`).join('')}</div>`;
+    const nextUp = fx(dibs && S.free ? next.filter((m) => !dibs[m.id]) : next);
+    html += `<div class="row" style="margin-bottom:6px">${filters.map(([k, l]) => `<button type="button" class="b${(S.filter === 'mine' && !yours.size ? 'all' : S.filter) === k ? ' pri' : ''}" data-filter="${k}">${l}${k === 'all' ? ` ${ms.length}` : counts[k] != null ? ` ${counts[k]}` : ''}</button>`).join('')}<button type="button" class="b${moreSet() ? ' pri' : ''}" data-act="more" title="Stats, build, match and activity filters">More${S.moreOpen ? ' ▴' : ' ▾'}</button></div>`;
     const flt = S.filter === 'mine' && !yours.size ? 'all' : S.filter;
     let shown = sorted(ms).filter((m) => flt === 'all' || (flt === 'online' ? online(m) === 'online' : flt === 'mine' ? yours.has(m.id) : group(m) === flt));
     if (dibs && S.free) shown = shown.filter((m) => !dibs[m.id]);
     // Anyone in "Out of hospital next" is not repeated in the list below.
     const upIds = new Set(nextUp.map((m) => m.id)); shown = shown.filter((m) => !upIds.has(m.id));
+    // More filters: stats range, build, matchup, activity.
+    const F = S.more || {}, minT = parseAmt(F.min), maxT = parseAmt(F.max);
+    const passes = (m, b) => {
+      if (F.act === 'on' && online(m) !== 'online') return false;
+      if (F.act === 'onidle' && online(m) !== 'online' && online(m) !== 'idle') return false;
+      if (!b) return !(minT || maxT || (F.build && F.build !== 'any') || (F.match && F.match !== 'any'));
+      if (minT && b.total < minT) return false; if (maxT && b.total > maxT) return false;
+      if (F.build && F.build !== 'any' && buildOf(b) !== F.build) return false;
+      if (F.match && F.match !== 'any') { const f = ffNum(b); if (!f || f < Number(F.match)) return false; }
+      return true;
+    };
+    function fx(list) { return list; }
     // Stats: the site's spies or BSP's saved figures. You choose when both are there; otherwise whichever exists is used.
-    const hasSpy = live && ms.some((m) => m.spy), hasBsp = bspHere();
-    const src = hasSpy && hasBsp ? S.stats : hasBsp ? 'bsp' : hasSpy ? 'spy' : '';
+    const hasSpy = live && ms.some((m) => m.spy), hasBsp = bspHere(), hasEst = S.site && Object.keys(est.by).length > 0;
+    const src = hasSpy && hasBsp ? S.stats : hasBsp ? 'bsp' : hasSpy || hasEst ? 'spy' : '';
     const col = !!src, mine = (side.me && side.me.total) || (hasBsp ? myTotal() : 0), st = {};
     // Fair fight needs each side's four stats. With only a total (BSP), an even split is assumed and the figure is marked "~".
     const myBs = (side.me && side.me.bs) || (mine ? 2 * Math.sqrt(mine) : 0), ffCol = col && myBs > 0;
-    const ffCell = (m) => { const b = st[m.id]; if (!b) return '<span class="muted">–</span>'; const est = !b.bs || !(side.me && side.me.bs), f = Math.min(3, 1 + (8 / 3) * (b.bs || 2 * Math.sqrt(b.total)) / myBs); return `<span${est ? ' title="Estimate from totals" style="cursor:help"' : ''}>${est ? '~' : ''}x${+f.toFixed(2)}</span>`; };
+    const ffNum = (b) => (b && myBs ? Math.min(3, 1 + (8 / 3) * (b.bs || 2 * Math.sqrt(b.total)) / myBs) : 0);
+    // Matchup from fair fight: x3 is the best target.
+    const MATCH = [[2.75, 'Great', 'good'], [2.25, 'Good', 'good'], [1.75, 'Fair', 'warn'], [1.25, 'Poor', 'bad'], [0, 'Horrible', 'bad']];
+    const ffCell = (m) => { const b = st[m.id]; if (!b) return '<span class="muted">–</span>'; const est = !b.bs || !(side.me && side.me.bs), f = ffNum(b), mt = MATCH.find((x) => f >= x[0]); return `<span class="${mt[2]}" title="${mt[1]} match${est ? ' (estimate from totals)' : ''}" style="cursor:help">${est ? '~' : ''}x${+f.toFixed(2)}</span>`; };
     if (col) {
-      shown.concat(nextUp).forEach((m) => { st[m.id] = (src === 'bsp' ? bspOf(m.id) : m.spy) || null; });
+      shown.concat(nextUp).forEach((m) => { const e = est.by[m.id]; st[m.id] = (src === 'bsp' ? bspOf(m.id) : m.spy) || (e ? { total: e.total, est: true, label: '39th estimate' + (e.range ? ' (' + e.range + ')' : '') } : null); });
       if (S.sort) shown = shown.slice().sort((a, b) => { const x = st[a.id], y = st[b.id]; if (!x || !y) return (x ? 0 : 1) - (y ? 0 : 1); return S.sort === 'up' ? x.total - y.total : y.total - x.total; });
     }
+    if (col) { const keepM = (m) => passes(m, st[m.id]); shown = shown.filter(keepM); }
     if (dibs && feed.dibErr) html += `<div class="note bad" style="margin:0 0 6px">${esc(feed.dibErr)}</div>`;
     if (dibs) html += `<label class="row note" style="margin:0 0 6px"><input type="checkbox" data-free${S.free ? ' checked' : ''}> Hide dibbed (${Object.keys(dibs).length})${rules.mine ? ` · yours ${mineN}/${rules.mine}` : ''}</label>`;
+    if (S.moreOpen) html += `<div class="row note" style="margin:0 0 6px;gap:6px"><span>Stats</span><input type="text" data-more="min" value="${esc(F.min || '')}" placeholder="from" style="width:62px"><input type="text" data-more="max" value="${esc(F.max || '')}" placeholder="to" style="width:62px">
+      <select data-more="build"><option value="any">Any build</option>${BUILDS.map(([k, l]) => `<option value="${k}"${F.build === k ? ' selected' : ''}>${l}</option>`).join('')}</select>
+      <select data-more="match"><option value="any">Any match</option>${[['2.75', 'Great'], ['2.25', 'Good +'], ['1.75', 'Fair +']].map(([k, l]) => `<option value="${k}"${F.match === k ? ' selected' : ''}>${l}</option>`).join('')}</select>
+      <select data-more="act"><option value="">Any activity</option><option value="on"${F.act === 'on' ? ' selected' : ''}>Online</option><option value="onidle"${F.act === 'onidle' ? ' selected' : ''}>Online or idle</option></select></div>`;
     if (hasBsp) html += `<div class="row note" style="margin:0 0 6px"><span>Stats</span>${hasSpy ? [['spy', 'Spy'], ['bsp', 'BSP']].map(([k, l]) => `<button type="button" class="b${src === k ? ' pri' : ''}" data-stats="${k}">${l}</button>`).join('') : '<span class="pill">BSP</span>'}<a href="${BSP_LINK}" target="_blank" rel="noopener">BSP terms</a></div>`;
     const cols = (col ? 5 : 4) + (ffCol ? 1 : 0) + (dibs ? 1 : 0);
-    const rowOf = (m, cls) => `<tr${cls ? ` class="${cls}"` : ''}><td>${dot(m)}</td><td>${atk(m)}${tag(m)}</td><td class="n">${fmt.num(m.level)}</td>${col ? `<td class="n">${statCell(st[m.id], mine)}</td>` : ''}${ffCol ? `<td class="n">${ffCell(m)}</td>` : ''}<td>${pill(m)}</td>${dibs ? `<td>${dibCell(m)}</td>` : ''}</tr>`;
+    const rowOf = (m, cls) => `<tr${cls ? ` class="${cls}"` : ''}><td>${dot(m)}</td><td>${atk(m)}${tag(m)}</td><td class="n">${fmt.num(m.level)}</td>${col ? `<td class="n" data-act="stat" data-id="${esc(m.id)}">${statCell(st[m.id], mine)}</td>` : ''}${ffCol ? `<td class="n">${ffCell(m)}</td>` : ''}<td>${pill(m)}</td>${dibs ? `<td>${dibCell(m)}</td>` : ''}</tr>`;
     // "Out of hospital next" heads the table as its own rows, soonest first, in the same columns as everyone else.
-    const upRows = nextUp.length ? `<tr><td colspan="${cols}" class="sec">Out of hospital next</td></tr>${nextUp.map((m) => rowOf(m, 'up')).join('')}` : '';
-    html += `<table><thead><tr><th></th><th>Name</th><th class="n">Lvl</th>${col ? `<th class="n"><a href="#" data-act="sort" title="Sort by stats">Stats${S.sort === 'up' ? ' ▴' : S.sort === 'down' ? ' ▾' : ''}</a></th>` : ''}${ffCol ? '<th class="n">FF</th>' : ''}<th>Status</th>${dibs ? '<th>Dibs</th>' : ''}</tr></thead><tbody>${upRows}${shown.map((m) => rowOf(m)).join('') || (upRows ? '' : `<tr><td colspan="${cols}" class="muted">Nobody in this filter.</td></tr>`)}</tbody></table>`;
-    html += `<div class="note">${esc(d.enemy.name)}${d.enemy.id ? ` [${d.enemy.id}]` : ''}${d.enemy.manual ? ` · <a href="#" data-act="clear">stop watching</a>` : ''} · updated <span data-ago>${d.at ? fmt.ago(Math.floor(d.at / 1000)) : '–'}</span> · refreshes every ${siteLive() || S.speed === 1 ? 'second' : S.speed + 's'} while open. Names open the attack page when you click them.</div>`;
+    const withOpen = (m, cls) => rowOf(m, cls) + (openStat === m.id && st[m.id] ? `<tr class="sx"><td></td><td colspan="${cols - 1}">${breakdown(st[m.id])}</td></tr>` : '');
+    const upRows = nextUp.length ? `<tr><td colspan="${cols}" class="sec">Out of hospital next</td></tr>${nextUp.map((m) => withOpen(m, 'up')).join('')}` : '';
+    html += `<table><thead><tr><th></th><th>Name</th><th class="n">Lvl</th>${col ? `<th class="n"><a href="#" data-act="sort" title="Sort by stats">Stats${S.sort === 'up' ? ' ▴' : S.sort === 'down' ? ' ▾' : ''}</a></th>` : ''}${ffCol ? '<th class="n">FF</th>' : ''}<th>Status</th>${dibs ? '<th>Dibs</th>' : ''}</tr></thead><tbody>${upRows}${shown.map((m) => withOpen(m)).join('') || (upRows ? '' : `<tr><td colspan="${cols}" class="muted">Nobody in this filter.</td></tr>`)}</tbody></table>`;
+    html += `<div class="note">${esc(d.enemy.name)}${d.enemy.id ? ` [${d.enemy.id}]` : ''}${d.enemy.manual ? ` · <a href="#" data-act="clear">stop watching</a>` : ''} · updated <span data-ago>${d.at ? fmt.ago(Math.floor(d.at / 1000)) : '–'}</span> · refreshes every ${siteLive() ? 'second' : S.speed === 1 ? 'second' : S.speed + 's'} while open. Names open the attack page when you click them.</div>`;
   }
   // Keep whatever is being typed (and the cursor) across a redraw.
   const typed = [...w.body.querySelectorAll('input[data-feedurl],input[data-enemy]')].map((el) => ({ sel: el.matches('[data-feedurl]') ? '[data-feedurl]' : '[data-enemy]', v: el.value, on: document.activeElement === el, a: el.selectionStart, b: el.selectionEnd, dirty: el.value !== el.defaultValue }));
@@ -717,11 +781,13 @@ function onClick(e) {
   const a = e.target.closest('[data-act]');
   if (!a) return;
   if (a.dataset.act === 'feed') { feed.open = !feed.open; render(); return; }
+  if (a.dataset.act === 'more') { S.moreOpen = !S.moreOpen; save(); lastSig = ''; render(); return; }
+  if (a.dataset.act === 'stat') { const id = Number(a.dataset.id) || 0; openStat = openStat === id ? 0 : id; lastSig = ''; render(); return; }
   if (a.dataset.act === 'dib') {
-    if (!e.isTrusted || dibBusy || locked || !feedOn()) return;
-    dibBusy = true; lastSig = ''; render();
-    siteDib(a.dataset.id, a.dataset.name, a.dataset.again === '1').then((heard) => { feed.dibErr = heard ? '' : 'Sent, but the site did not confirm it.'; }, (err) => { feed.dibErr = err.message; })
-      .then(() => { dibBusy = false; feed.askedAt = 0; lastSig = ''; render(); setTimeout(() => { if (poll) poll.now(); }, 700); });
+    if (!e.isTrusted || dibBusy || !dibsOn()) return;
+    const acts = a.dataset.again === '1' ? ['undibs', 'dibs'] : [a.dataset.action || 'dibs'];
+    dibBusy = true; feed.dibErr = ''; lastSig = ''; render();
+    sendDib(a.dataset.id, acts).catch((err) => { feed.dibErr = err.message; }).then(() => { dibBusy = false; lastSig = ''; render(); });
     return;
   }
   const siteReset = (open) => { Object.assign(feed, { fails: 0, retryAt: 0, live: false, error: '', urlErr: '', found: 0, dibs: null, rules: null, assigned: [], open }); Object.assign(found, { id: 0, enemy: -1, at: 0 }); lastSig = ''; };
@@ -743,6 +809,7 @@ function onChange(e) {
   if (e.target.matches('[data-alerts]')) { S.alerts = e.target.checked; save(); }
   if (e.target.matches('[data-chainwatch]')) { S.chainWatch = e.target.checked; save(); startWatch(); }
   if (e.target.matches('[data-free]')) { S.free = e.target.checked; save(); render(); }
+  if (e.target.matches('[data-more]')) { S.more = Object.assign({}, S.more, { [e.target.dataset.more]: String(e.target.value || '').slice(0, 12) }); save(); lastSig = ''; render(); }
 }
 
 // live countdowns (display only)
@@ -760,11 +827,14 @@ setInterval(() => {
 
 // refresh while open, at the speed you chose (30s, 5s or 1s)
 let poll = null, chainPoll = null;
+let dibPoll = null;
 function restart() {
+  if (dibPoll) { dibPoll.stop(); dibPoll = null; }
   if (poll) { poll.stop(); poll = null; }
   if (chainPoll) { chainPoll.stop(); chainPoll = null; }
   if (!w.isOpen() || locked) return;
   const mine = {};
+  dibPoll = tucc.every(1000, () => { dibsTick().catch(() => {}); });
   poll = tucc.every((S.site ? 1 : S.speed) * 1000, () => { if (w.isOpen() && poll === mine.h) load(); }); mine.h = poll;
   poll.now();
   // Our own chain has its own fast look at every speed, so a new hit resets the countdown at once:
@@ -773,8 +843,8 @@ function restart() {
 }
 w.onopen = () => { lastSig = ''; render(); if (!poll) restart(); else poll.now(); };
 // A new or removed key is checked from scratch.
-w.onkey = () => { try { GM_setValue('snap', ''); } catch (e) {} Object.assign(side, { me: null, meAt: 0, groups: [], groupsAt: 0 }); Object.assign(found, { id: 0, enemy: -1, at: 0 }); own = null; locked = false; lockedAs = ''; myId = 0; Object.keys(kept).forEach((k) => delete kept[k]); data = blank(); lastSig = ''; startWatch(); };
-w.onclose = () => { if (poll) { poll.stop(); poll = null; } if (chainPoll) { chainPoll.stop(); chainPoll = null; } };
+w.onkey = () => { try { GM_setValue('snap', ''); } catch (e) {} Object.assign(side, { me: null, meAt: 0, groups: [], groupsAt: 0 }); Object.assign(found, { id: 0, enemy: -1, at: 0 }); Object.assign(dib, { warId: 0, version: '', fails: 0, nextAt: 0 }); Object.assign(est, { warId: 0, retryAt: 0, by: {} }); feed.dibs = null; own = null; locked = false; lockedAs = ''; myId = 0; Object.keys(kept).forEach((k) => delete kept[k]); data = blank(); lastSig = ''; startWatch(); };
+w.onclose = () => { if (dibPoll) { dibPoll.stop(); dibPoll = null; } if (poll) { poll.stop(); poll = null; } if (chainPoll) { chainPoll.stop(); chainPoll = null; } };
 
 // chain watch (your switch): own chain only
 let watch = null;

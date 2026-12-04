@@ -12,7 +12,8 @@ Press **Own window** in its header to move it into a small browser window of its
 - **Out of hospital next**: everyone in a Torn hospital, soonest out first
 - Both chains, the war score and the target, with the war's mode and special rules
 - Dibs from the 39th site, with your dibs limit, a timer on every dib, and **R** to refresh one you hold
-- Battle stats from the site's spies or from Battle Stats Predictor (your choice), and fair fight
+- Battle stats from the site's spies, Battle Stats Predictor, or 39th's estimates; build type (tank, glass cannon and so on); fair fight with a matchup rating; tap a stat for the breakdown
+- Filters for stats range, build, matchup and activity
 - Targets assigned to you, and who has revives on
 - Alerts: a dibbed target leaving hospital, several enemies leaving hospital early (push warning), and an optional chain-timeout alert
 
@@ -27,18 +28,17 @@ Built for desktop browsers with Tampermonkey. Torn PDA is not supported.
 
 ## Terms of use
 
+You have to agree to these in the **Key** box before your key is used.
+
 | | |
 |---|---|
-| Data Storage | Only locally: your settings and your API key. The last reading is kept on this device for under a minute, so the window can carry on when you change Torn page. |
-| Data Sharing | Nobody. A dib you place is sent to ultimata.net and shown to your faction there. |
-| Purpose of Use | Competitive advantage: faster war status and dibs during ranked wars. |
-| Key Storage & Sharing | Stored locally, used only for Torn API calls. Not shared; never sent to ultimata.net. |
+| Data Storage | Only locally: your key, settings and the last reading (under a minute). Dibs you place are kept by 39th for the war. |
+| Data Sharing | Faction: your dibs are shown to your faction on 39th. |
+| Purpose of Use | Competitive advantage: ranked war status, dibs and targets. |
+| Key Storage & Sharing | Stored / Shared with other services: kept on this device and sent to [39th](https://39th.online/) for dibs, your targets and stat estimates. 39th says it checks the key with Torn and does not save it. |
 | Key Access Level | Public. |
 
-Services it can link to, both optional:
-
-- [ultimata.net](https://ultimata.net/), the 39th site
-- [Battle Stats Predictor](https://www.torn.com/forums.php#/p=threads&f=67&t=16290324) by TDup. Its saved figures on your device are read; no request is made for them.
+Optional: [Battle Stats Predictor](https://www.torn.com/forums.php#/p=threads&f=67&t=16290324) by TDup. Its saved figures on your device are read; no request is made for them.
 
 ## Torn scripting rules
 
@@ -48,7 +48,8 @@ Services it can link to, both optional:
 
 For staff review:
 
-- With **Site** on, the script reads ultimata.net once a second and sends dibs there over a Socket.IO long-polling connection. Nothing is sent to that site except your browser's own login for it, the war number, your faction and player IDs, and the dibs you place.
+- With **Site** on, the script uses the 39th script API at 39th.online with your key (no cookies): your war and targets about once a minute, stat estimates once per war, and the dibs list every 2 seconds. A dib is one request per press; **R** is two (release, then take again).
+- It also reads the war data from ultimata.net every second using your browser's own login there, for statuses and spies. If you are not logged in, statuses come from the Torn API instead.
 
 ## Status
 
