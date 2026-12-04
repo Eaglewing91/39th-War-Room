@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         39th War Room
 // @namespace    eaglewing.torn.39th.warroom
-// @version      1.14.2
+// @version      1.15.0
 // @description  39th factions only. Opened from a button on your faction page. Ranked war overview: enemy members by status with hospital timers, who is out next, both chains to the second, dibs, and an optional chain-timeout alert. Names are plain links to attack pages that you click yourself.
 // @author       Eaglewing [571041]
 // @match        https://www.torn.com/*
@@ -180,6 +180,7 @@ GM_addStyle(`.wr39w,#wr39-open{--wr39-bg:#111113;--wr39-s1:#18181b;--wr39-s2:#20
     .wr39w .pill{display:inline-block;white-space:nowrap;max-width:150px;overflow:hidden;text-overflow:ellipsis;vertical-align:middle;font-size:12px;font-weight:700;padding:1px 8px;border-radius:999px;background:var(--wr39-s3);color:var(--wr39-muted) !important}
     .wr39w .pill.mode{background:var(--wr39-accent-fill);color:var(--wr39-accent-ink) !important;max-width:220px}
     .wr39w .bt{font-size:10.5px;letter-spacing:.03em}.wr39w tr.sx td{font-size:12px;padding-top:0 !important;color:var(--wr39-muted) !important}.wr39w tr.sx b{color:var(--wr39-text)}.wr39w td[data-act=stat]{cursor:pointer}
+    .wr39w .card.save{border-color:var(--wr39-bad);background:var(--wr39-bad-soft);display:flex;align-items:center;gap:6px;flex-wrap:wrap}.wr39w .card.save a.b{text-decoration:none;display:inline-block;padding:4px 12px;border-radius:var(--wr39-r2);background:var(--wr39-accent-fill);color:var(--wr39-accent-ink) !important;font-weight:600}.wr39w tr.save td{background:var(--wr39-bad-soft)}
     .wr39w .pill.ok{background:var(--wr39-good-soft);color:var(--wr39-good) !important}.wr39w .pill.hosp{background:var(--wr39-bad-soft);color:var(--wr39-bad) !important}
     .wr39w .pill.trav{background:rgba(147,197,253,.14);color:var(--wr39-info) !important}.wr39w .pill.jail{background:var(--wr39-warn-soft);color:var(--wr39-warn) !important}
     .wr39w .bar{height:8px;background:var(--wr39-s3);border-radius:999px;overflow:hidden;margin:4px 0}.wr39w .bar i{display:block;height:100%;background:var(--wr39-accent-fill)}
@@ -624,7 +625,7 @@ async function load() {
   }
   busy = false;
   // Redraw only when something changed, so the list doesn't flicker or lose your place every second.
-  const d = data, sig = JSON.stringify([S.site, siteId(), cookieId(), feedOn(), feed.live, feed.error, feed.urlErr, feed.found, feed.dibs, feed.dibWhy, found.busy, feed.rules, feed.assigned, est.warId, Object.keys(est.by).length, feed.rk && feed.rk.map((f) => f.score), S.alerts, (pushNow() || []).map((o) => o.id), side.me && side.me.total, side.groups, d.error, d.war && d.war.factions, d.war && d.war.template, d.war && d.war.target, !!tpl, d.enemy, chainKey(d.ourChain), chainKey(d.theirChain), d.members.map((m) => [m.id, m.name, m.level, m.status, m.last_action && m.last_action.status, m.spy && m.spy.total, m.rev])]) + (fullAt && Date.now() - fullAt < 20000 ? 's' : '');
+  const d = data, sig = JSON.stringify([S.site, siteId(), cookieId(), feedOn(), feed.live, feed.error, feed.urlErr, feed.found, feed.dibs, feed.dibWhy, saveNeeded(), found.busy, feed.rules, feed.assigned, est.warId, Object.keys(est.by).length, feed.rk && feed.rk.map((f) => f.score), S.alerts, (pushNow() || []).map((o) => o.id), side.me && side.me.total, side.groups, d.error, d.war && d.war.factions, d.war && d.war.template, d.war && d.war.target, !!tpl, d.enemy, chainKey(d.ourChain), chainKey(d.theirChain), d.members.map((m) => [m.id, m.name, m.level, m.status, m.last_action && m.last_action.status, m.spy && m.spy.total, m.rev])]) + (fullAt && Date.now() - fullAt < 20000 ? 's' : '');
   saveSnap();
   if (sig === lastSig && w.body.querySelector('table')) return;
   lastSig = sig;
@@ -677,7 +678,13 @@ function pill(m) {
   if (g === 'travel') return `<span class="pill trav" title=""${esc(m.status.description || '')}">${esc(trip(m.status.description))}</span>`;
   return `<span class="pill">${esc((m.status && m.status.state) || '?')}</span>`;
 }
-const atk = (m) => `<a href="https://www.torn.com/page.php?sid=attack&amp;user2ID=${encodeURIComponent(m.id)}" title="Open attack page">${esc(m.name || m.id)}</a>`;
+const atkUrl = (id) => `https://www.torn.com/page.php?sid=attack&amp;user2ID=${encodeURIComponent(id)}`;
+const atk = (m) => `<a href="${atkUrl(m.id)}" data-atk="${esc(m.id)}" title="Open attack page">${esc(m.name || m.id)}</a>`;
+/* ---------- dib guard: a target someone else has dibbed needs a second click within 6 seconds ---------- */
+let armed = { id: 0, at: 0, who: '' };
+const armedFor = (id) => armed.id === id && Date.now() - armed.at < 6000;
+/* ---------- chain save: in the last minute of our chain (10 hits or more), the easiest free target is picked out ---------- */
+const saveNeeded = () => { const c = data.ourChain; if (!c || Number(c.current) < 10 || !c._due) return false; const t = c._due - nowS(); return t > 0 && t < 60; };
 const dot = (m) => { const o = online(m); return `<span title="${esc((m.last_action && m.last_action.relative) || '')}" class="${o === 'online' ? 'good' : o === 'idle' ? 'warn' : 'muted'}">●</span>`; };
 
 function chainKpi(label, c) {
@@ -774,6 +781,19 @@ function render() {
       if (S.sort) shown = shown.slice().sort((a, b) => { const x = st[a.id], y = st[b.id]; if (!x || !y) return (x ? 0 : 1) - (y ? 0 : 1); return S.sort === 'up' ? x.total - y.total : y.total - x.total; });
     }
     if (col) { const keepM = (m) => passes(m, st[m.id]); shown = shown.filter(keepM); }
+    // Chain save: the lowest-stats Okay target nobody else has dibbed (lowest level if there are no stats).
+    const statFor = (m) => st[m.id] || (src === 'bsp' ? bspOf(m.id) : m.spy) || (est.by[m.id] ? { total: est.by[m.id].total } : null);
+    const saveId = (() => {
+      if (!saveNeeded()) return 0;
+      const c = ms.filter((m) => group(m) === 'okay' && !(dibs && dibs[m.id] && !dibs[m.id].some((x) => x.mine)));
+      if (!c.length) return -1;
+      const tot = (m) => { const b = statFor(m); return b ? b.total : Infinity; };
+      return c.slice().sort((a, b) => tot(a) - tot(b) || (Number(a.level) || 0) - (Number(b.level) || 0))[0].id;
+    })();
+    if (saveId) {
+      const sm = ms.find((m) => m.id === saveId), sb = sm && statFor(sm), due = data.ourChain._due;
+      html += `<div class="card save" data-save><b>Chain save</b> <span class="bad" data-left="${due}" data-clock>${Math.floor(Math.max(0, due - nowS()) / 60)}:${String(Math.max(0, due - nowS()) % 60).padStart(2, '0')}</span> · ${sm ? `${atk(sm)} <span class="muted">${sb ? (sb.est ? '~' : '') + short(sb.total) + ' · ' : ''}Lvl ${fmt.num(sm.level)}</span> <a class="b pri" href="${atkUrl(sm.id)}" data-atk="${esc(sm.id)}" style="margin-left:6px">Attack</a>` : '<span class="muted">no free Okay target</span>'}</div>`;
+    }
     if (!dibs && S.site) html += `<div class="note warn" style="margin:0 0 6px">Dibs off: ${esc(!keyOk() ? 'agree to the terms (Key).' : !siteId() ? (found.busy || !found.at ? 'finding the war on 39th…' : feed.error || 'no war on 39th for this enemy.') : feed.dibWhy || 'waiting for 39th…')}</div>`;
     if (dibs && feed.dibErr) html += `<div class="note bad" style="margin:0 0 6px">${esc(feed.dibErr)}</div>`;
     if (dibs) html += `<label class="row note" style="margin:0 0 6px"><input type="checkbox" data-free${S.free ? ' checked' : ''}> Hide dibbed (${Object.keys(dibs).length})${rules.mine ? ` · yours ${mineN}/${rules.mine}` : ''}</label>`;
@@ -783,7 +803,7 @@ function render() {
       <select data-more="act"><option value="">Any activity</option><option value="on"${F.act === 'on' ? ' selected' : ''}>Online</option><option value="onidle"${F.act === 'onidle' ? ' selected' : ''}>Online or idle</option></select></div>`;
     if (hasBsp) html += `<div class="row note" style="margin:0 0 6px"><span>Stats</span>${hasSpy ? [['spy', 'Spy'], ['bsp', 'BSP']].map(([k, l]) => `<button type="button" class="b${src === k ? ' pri' : ''}" data-stats="${k}">${l}</button>`).join('') : '<span class="pill">BSP</span>'}<a href="${BSP_LINK}" target="_blank" rel="noopener">BSP terms</a></div>`;
     const cols = (col ? 5 : 4) + (ffCol ? 1 : 0) + (dibs ? 1 : 0);
-    const rowOf = (m, cls) => `<tr${cls ? ` class="${cls}"` : ''}><td>${dot(m)}</td><td>${atk(m)}${tag(m)}</td><td class="n">${fmt.num(m.level)}</td>${col ? `<td class="n" data-act="stat" data-id="${esc(m.id)}">${statCell(st[m.id], mine)}</td>` : ''}${ffCol ? `<td class="n">${ffCell(m)}</td>` : ''}<td>${pill(m)}</td>${dibs ? `<td>${dibCell(m)}</td>` : ''}</tr>`;
+    const rowOf = (m, cls) => { const c = [cls, saveId === m.id ? 'save' : ''].filter(Boolean).join(' '); return `<tr${c ? ` class="${c}"` : ''}><td>${dot(m)}</td><td>${atk(m)}${tag(m)}${armedFor(m.id) ? ` <span class="pill warn">${esc(armed.who || 'Someone')}'s dib · click again</span>` : ''}</td><td class="n">${fmt.num(m.level)}</td>${col ? `<td class="n" data-act="stat" data-id="${esc(m.id)}">${statCell(st[m.id], mine)}</td>` : ''}${ffCol ? `<td class="n">${ffCell(m)}</td>` : ''}<td>${pill(m)}</td>${dibs ? `<td>${dibCell(m)}</td>` : ''}</tr>`; };
     // "Out of hospital next" heads the table as its own rows, soonest first, in the same columns as everyone else.
     const withOpen = (m, cls) => rowOf(m, cls) + (openStat === m.id && st[m.id] ? `<tr class="sx"><td></td><td colspan="${cols - 1}">${breakdown(st[m.id])}</td></tr>` : '');
     const upRows = nextUp.length ? `<tr><td colspan="${cols}" class="sec">Out of hospital next</td></tr>${nextUp.map((m) => withOpen(m, 'up')).join('')}` : '';
@@ -797,6 +817,16 @@ function render() {
 }
 
 function onClick(e) {
+  // Dib guard: the first click on a target someone else holds only warns; a second click within 6 seconds goes ahead.
+  const al = e.target.closest('a[data-atk]');
+  if (al) {
+    const id = Number(al.dataset.atk) || 0, d = dibsOn() && feed.dibs ? feed.dibs[id] : null;
+    if (d && d.length && !d.some((x) => x.mine) && !armedFor(id)) {
+      e.preventDefault(); armed = { id, at: Date.now(), who: d.map((x) => x.name).filter(Boolean).join(', ') };
+      lastSig = ''; render(); setTimeout(() => { if (armed.id === id && !armedFor(id)) { armed = { id: 0, at: 0, who: '' }; lastSig = ''; render(); } }, 6100);
+    } else armed = { id: 0, at: 0, who: '' };
+    return;
+  }
   const sp = e.target.closest('[data-speed]');
   if (sp) { S.speed = Number(sp.dataset.speed); save(); lastSig = ''; render(); restart(); return; }
   const sb = e.target.closest('[data-stats]');
@@ -846,7 +876,8 @@ setInterval(() => {
   w.body.querySelectorAll('[data-until],[data-left]').forEach((el) => { const t = Number(el.dataset.until || el.dataset.left); if ('clock' in el.dataset) { const l = Math.max(0, t - n); el.textContent = Math.floor(l / 60) + ':' + String(l % 60).padStart(2, '0'); el.className = l < 60 ? 'bad' : 'muted'; } else if (t > n) el.textContent = fmt.dur(t - n); else { el.textContent = 'now'; if (el.dataset.until) freed = true; } });
   // How old the site's data is, once it is more than a few seconds.
   const ag2 = w.body.querySelector('[data-age]'); if (ag2 && feed.gotAt) { const old = Math.floor((Date.now() - feed.gotAt) / 1000); ag2.textContent = old >= 6 ? '● ' + old + 's old' : '● live'; ag2.className = old >= 6 ? 'warn' : 'good'; }
-  if (!!w.body.querySelector('[data-push]') !== !!(data.enemy && pushNow())) freed = true;   // push warning appears or clears on time
+  if (!!w.body.querySelector('[data-push]') !== !!(data.enemy && pushNow())) freed = true;
+  if (data.enemy && data.members.length && !!w.body.querySelector('[data-save]') !== saveNeeded()) freed = true;   // chain save shows or clears on time   // push warning appears or clears on time
   if (freed) { lastSig = ''; render(); }   // a hospital or jail timer just ran out: show them as Okay this second
 }, 1000);
 

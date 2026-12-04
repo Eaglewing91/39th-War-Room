@@ -15,6 +15,8 @@ Press **Own window** in its header to move it into a small browser window of its
 - Battle stats from the site's spies, Battle Stats Predictor, or 39th's estimates; build type (tank, glass cannon and so on); fair fight with a matchup rating; tap a stat for the breakdown
 - Filters for stats range, build, matchup and activity
 - Targets assigned to you, and who has revives on
+- A warning before you attack a target someone else has dibbed: the first click warns, a second click goes ahead
+- Chain save: in the last minute of our chain, the easiest free target is picked out with an Attack button
 - Alerts: a dibbed target leaving hospital, several enemies leaving hospital early (push warning), and an optional chain-timeout alert
 
 ## Install
