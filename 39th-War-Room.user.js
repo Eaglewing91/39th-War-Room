@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         39th War Room
 // @namespace    eaglewing.torn.39th.warroom
-// @version      1.14.1
+// @version      1.14.2
 // @description  39th factions only. Opened from a button on your faction page. Ranked war overview: enemy members by status with hospital timers, who is out next, both chains to the second, dibs, and an optional chain-timeout alert. Names are plain links to attack pages that you click yourself.
 // @author       Eaglewing [571041]
 // @match        https://www.torn.com/*
@@ -368,7 +368,17 @@ function feedMembers(list) {
     return { id, spy: spyOf(m.spy), rev: m.reviveson === true, name: str(pick(m, ['name', 'username', 'player_name', 'playerName']), 40), level: num(pick(m, ['level', 'lvl'])), status: { state, description: desc, until }, last_action: { status: /^on/i.test(on) || on === 'true' ? 'Online' : /idle/i.test(on) ? 'Idle' : on ? 'Offline' : '', relative: str(pick(lo, ['relative', 'ago']), 40) } };
   }).filter(Boolean);
 }
-const feedGet = () => feedGetAt('https://' + SITE + '/api/war/' + siteId());
+// The full war data on ultimata.net uses that site's own war number, found from its war list (with your login there).
+const cw = { id: 0, enemy: -1, next: 0, tries: 0, busy: false };
+const cookieId = () => (feedOk(S.feedUrl) && warIdOf(S.feedUrl)) || cw.id || 0;
+async function findCookieWar(me, enemy) {
+  cw.enemy = enemy ? enemy.id : 0;
+  const j = JSON.parse(await siteReq('GET', 'https://' + SITE + '/api/wars?selected_faction=' + encodeURIComponent(me.id) + '&search=&page=1&rowCount=20'));
+  const list = (j && Array.isArray(j.wars) ? j.wars : []).filter((x) => x && x.active !== false && Number(x.id) > 0);
+  const hit = enemy && enemy.id ? list.find((x) => Number(x.factionid) === enemy.id) : list[0];
+  cw.id = hit ? Number(hit.id) : 0;
+}
+const feedGet = () => feedGetAt('https://' + SITE + '/api/war/' + cookieId());
 /* ---------- 39th script API (39th.online): sent with your key, never with cookies ---------- */
 const SITE_API = 'https://39th.online/api/v1';
 const qs = (o) => Object.keys(o).map((k) => k + '=' + encodeURIComponent(o[k])).join('&');
@@ -487,7 +497,7 @@ let dibBusy = false;
 let myId = 0;
 const whoAmI = () => { if (!myId) tucc.api('/v2/user/basic', {}, { ttl: 3600 }).then((j) => { myId = Number(j && j.profile && j.profile.id) || 0; if (myId) { lastSig = ''; render(); } }).catch(() => {}); };
 // The page to open for placing a dib: the address you pasted, if it is the page rather than the data address.
-const feedOn = () => S.site && siteId() > 0;
+const feedOn = () => S.site && cookieId() > 0;
 
 let busy = false, lastSig = '';
 /* ---------- ranked war mode and special rules ----------
@@ -575,6 +585,12 @@ async function load() {
         .then(() => { found.busy = false; dib.nextAt = 0; lastSig = ''; render(); });
     }
     if (S.site) loadEst().catch(() => {});
+    if (S.site && !cw.busy && (Date.now() >= cw.next || cw.enemy !== (enemy ? enemy.id : 0))) {
+      cw.busy = true;
+      findCookieWar(me, enemy).then(() => { cw.tries = 0; cw.next = Date.now() + (cw.id ? 300000 : 30000); feed.retryAt = 0; },
+        () => { cw.tries++; cw.next = Date.now() + Math.min(60000, 5000 * Math.pow(2, cw.tries - 1)); })
+        .then(() => { cw.busy = false; });
+    }
     if (feedOn() && Date.now() >= feed.retryAt && Date.now() - feed.askedAt < feedMin() && data.members.length && feed.live) fromFeed = data.members;
     else if (feedOn() && Date.now() >= feed.retryAt) {
       feed.askedAt = Date.now();
@@ -608,7 +624,7 @@ async function load() {
   }
   busy = false;
   // Redraw only when something changed, so the list doesn't flicker or lose your place every second.
-  const d = data, sig = JSON.stringify([S.site, siteId(), feedOn(), feed.live, feed.error, feed.urlErr, feed.found, feed.dibs, feed.dibWhy, found.busy, feed.rules, feed.assigned, est.warId, Object.keys(est.by).length, feed.rk && feed.rk.map((f) => f.score), S.alerts, (pushNow() || []).map((o) => o.id), side.me && side.me.total, side.groups, d.error, d.war && d.war.factions, d.war && d.war.template, d.war && d.war.target, !!tpl, d.enemy, chainKey(d.ourChain), chainKey(d.theirChain), d.members.map((m) => [m.id, m.name, m.level, m.status, m.last_action && m.last_action.status, m.spy && m.spy.total, m.rev])]) + (fullAt && Date.now() - fullAt < 20000 ? 's' : '');
+  const d = data, sig = JSON.stringify([S.site, siteId(), cookieId(), feedOn(), feed.live, feed.error, feed.urlErr, feed.found, feed.dibs, feed.dibWhy, found.busy, feed.rules, feed.assigned, est.warId, Object.keys(est.by).length, feed.rk && feed.rk.map((f) => f.score), S.alerts, (pushNow() || []).map((o) => o.id), side.me && side.me.total, side.groups, d.error, d.war && d.war.factions, d.war && d.war.template, d.war && d.war.target, !!tpl, d.enemy, chainKey(d.ourChain), chainKey(d.theirChain), d.members.map((m) => [m.id, m.name, m.level, m.status, m.last_action && m.last_action.status, m.spy && m.spy.total, m.rev])]) + (fullAt && Date.now() - fullAt < 20000 ? 's' : '');
   saveSnap();
   if (sig === lastSig && w.body.querySelector('table')) return;
   lastSig = sig;
@@ -704,7 +720,7 @@ function render() {
   // The speed buttons only matter when the Torn API supplies the list; with the site live it is read every second.
   const speedBtns = siteLive() ? '' : `<span class="muted">Refresh</span>${[[1, '1s'], [5, '5s'], [30, '30s']].map(([v, l]) => `<button type="button" class="b${S.speed === v ? ' pri' : ''}" data-speed="${v}">${l}</button>`).join('')}`;
   html += `<div class="row" style="margin-bottom:6px">${speedBtns}${fullAt && Date.now() - fullAt < 20000 ? '<span class="warn" title="This minute\'s 40 Torn API calls are used; the next ones wait their turn">API limit reached</span>' : ''}<button type="button" class="b${S.site ? ' pri' : ''}" data-act="feed" style="margin-left:auto">Site</button>${S.site ? (feed.live ? `<span class="good" data-age title="${feed.found} members, ${feed.ms} ms">● live</span>` : `<span class="warn" title="${esc(feed.error)}">● using API</span>`) : ''}</div>`;
-  if (feed.open) html += `<div class="card"><div class="row"><input type="text" data-feedurl value="${esc(feedOk(S.feedUrl) && warIdOf(S.feedUrl) ? warIdOf(S.feedUrl) : '')}" placeholder="War number (blank = current war)" inputmode="numeric" style="flex:1 1 200px"><button type="button" class="b pri" data-act="feedsave">${S.site ? 'Save' : 'Turn on'}</button>${S.site ? '<button type="button" class="b" data-act="feedclear">Turn off</button>' : ''}</div>${feed.urlErr || (S.site && feed.error) ? `<div class="note bad">${esc(feed.urlErr || feed.error)}</div>` : feedOn() && feed.live ? `<div class="note good">War ${siteId()} · ${feed.found} members</div>` : ''}<div class="note" style="margin-bottom:0"><a href="https://${SITE}/" target="_blank" rel="noopener">${SITE}</a></div></div>`;
+  if (feed.open) html += `<div class="card"><div class="row"><input type="text" data-feedurl value="${esc(feedOk(S.feedUrl) && warIdOf(S.feedUrl) ? warIdOf(S.feedUrl) : '')}" placeholder="War number (blank = current war)" inputmode="numeric" style="flex:1 1 200px"><button type="button" class="b pri" data-act="feedsave">${S.site ? 'Save' : 'Turn on'}</button>${S.site ? '<button type="button" class="b" data-act="feedclear">Turn off</button>' : ''}</div>${feed.urlErr || (S.site && feed.error) ? `<div class="note bad">${esc(feed.urlErr || feed.error)}</div>` : feedOn() && feed.live ? `<div class="note good">War ${cookieId()} · ${feed.found} members</div>` : ''}<div class="note" style="margin-bottom:0"><a href="https://${SITE}/" target="_blank" rel="noopener">${SITE}</a></div></div>`;
   if (d.enemy) {
     const ms = d.members;
     const next = ms.filter((m) => group(m) === 'hospital' && Number(m.status.until) > nowS()).sort((a, b) => a.status.until - b.status.until);   // everyone in a Torn hospital, soonest out first
@@ -799,7 +815,7 @@ function onClick(e) {
     sendDib(a.dataset.id, acts).catch((err) => { feed.dibErr = err.message; }).then(() => { dibBusy = false; lastSig = ''; render(); });
     return;
   }
-  const siteReset = (open) => { Object.assign(feed, { fails: 0, retryAt: 0, live: false, error: '', urlErr: '', found: 0, dibs: null, rules: null, assigned: [], open }); Object.assign(found, { id: 0, enemy: -1, at: 0, next: 0, tries: 0, busy: false }); lastSig = ''; };
+  const siteReset = (open) => { Object.assign(feed, { fails: 0, retryAt: 0, live: false, error: '', urlErr: '', found: 0, dibs: null, rules: null, assigned: [], open }); Object.assign(found, { id: 0, enemy: -1, at: 0, next: 0, tries: 0, busy: false }); Object.assign(cw, { id: 0, enemy: -1, next: 0, tries: 0, busy: false }); lastSig = ''; };
   if (a.dataset.act === 'feedsave') {
     let u = ((w.body.querySelector('[data-feedurl]') || {}).value || '').trim();
     if (/^\d+$/.test(u)) u = 'https://' + SITE + '/war/' + u;
@@ -852,7 +868,7 @@ function restart() {
 }
 w.onopen = () => { lastSig = ''; render(); if (!poll) restart(); else poll.now(); };
 // A new or removed key is checked from scratch.
-w.onkey = () => { try { GM_setValue('snap', ''); } catch (e) {} Object.assign(side, { me: null, meAt: 0, groups: [], groupsAt: 0 }); Object.assign(found, { id: 0, enemy: -1, at: 0, next: 0, tries: 0, busy: false }); Object.assign(dib, { warId: 0, version: '', fails: 0, nextAt: 0 }); Object.assign(est, { warId: 0, retryAt: 0, by: {} }); feed.dibs = null; own = null; locked = false; lockedAs = ''; myId = 0; Object.keys(kept).forEach((k) => delete kept[k]); data = blank(); lastSig = ''; startWatch(); };
+w.onkey = () => { try { GM_setValue('snap', ''); } catch (e) {} Object.assign(side, { me: null, meAt: 0, groups: [], groupsAt: 0 }); Object.assign(found, { id: 0, enemy: -1, at: 0, next: 0, tries: 0, busy: false }); Object.assign(cw, { id: 0, enemy: -1, next: 0, tries: 0, busy: false }); Object.assign(dib, { warId: 0, version: '', fails: 0, nextAt: 0 }); Object.assign(est, { warId: 0, retryAt: 0, by: {} }); feed.dibs = null; own = null; locked = false; lockedAs = ''; myId = 0; Object.keys(kept).forEach((k) => delete kept[k]); data = blank(); lastSig = ''; startWatch(); };
 w.onclose = () => { if (dibPoll) { dibPoll.stop(); dibPoll = null; } if (poll) { poll.stop(); poll = null; } if (chainPoll) { chainPoll.stop(); chainPoll = null; } };
 
 // chain watch (your switch): own chain only
@@ -903,14 +919,14 @@ function saveSnap(force) {
   snapAt = Date.now();
   try { GM_setValue('snap', JSON.stringify({ at: Date.now(), data, own, myId, skew, found, side, scroll: w.body.scrollTop,
     feed: { live: feed.live, found: feed.found, dibs: feed.dibs, rules: feed.rules, assigned: feed.assigned, rk: feed.rk, push: feed.push, gotAt: feed.gotAt, ms: feed.ms },
-    seen: [...seen], outs, watching: watchOuts.enemy })); } catch (e) {}
+    cw, seen: [...seen], outs, watching: watchOuts.enemy })); } catch (e) {}
 }
 window.addEventListener('pagehide', () => saveSnap(true));
 function loadSnap() {
   let p = null; try { p = JSON.parse(GM_getValue('snap', '') || 'null'); } catch (e) {}
   if (!p || !p.data || !p.own || Date.now() - p.at > 60000 || !FACTIONS_39TH.includes(Number(p.own.id))) return 0;
   data = Object.assign(blank(), p.data); own = p.own; myId = Number(p.myId) || 0; skew = Number(p.skew) || 0;
-  Object.assign(found, p.found || {}, { busy: false, next: 0 }); Object.assign(side, p.side || {}); Object.assign(feed, p.feed || {});
+  Object.assign(found, p.found || {}, { busy: false, next: 0 }); Object.assign(cw, p.cw || {}, { busy: false, next: 0 }); Object.assign(side, p.side || {}); Object.assign(feed, p.feed || {});
   (p.seen || []).forEach(([k, v]) => seen.set(k, v)); outs = Array.isArray(p.outs) ? p.outs : []; watchOuts.enemy = p.watching;
   return Number(p.scroll) || 0;
 }
